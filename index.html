@@ -9579,14 +9579,19 @@ function calcSoldeToutCompte(c, key){
   
   // Indemnité compensatrice de congés
   let indemConges=null;
+  // 02/12/2026 : jours de fractionnement non pris, comme dans l'onglet Rupture (décidé par Sophie le 02/12/2026).
+  // L'encadré ne les affichait pas et ne les comptait ni dans son total ni dans la base de l'indemnité de rupture.
+  let fracRupture=null;
   if(srcActifSolde.tc==='52'){
     const s=calcSoldeConges52(c,dateFinContrat);
+    if(s.montantFracRupture>0) fracRupture={jours:s.joursFracRestants,montantNet:s.montantFracRupture,montantBrut:s.montantFracRuptureBrut||0};
     const totalNet=(s.montantAcquisNet||0)+(s.montantEnCoursNet||0);
     const totalBrut=(s.montantAcquisBrut||0)+(s.montantEnCoursBrut||0);
     if(totalNet>0) indemConges={montantNet:totalNet,montantBrut:totalBrut,
       label:`Indemnité compensatrice de congés (${s.joursAcquisRestants+s.joursEnCoursRestants} j)`};
   } else if(srcActifSolde.tc!=='occ'){
     const s=calcSoldeConges46(c,dateFinContrat);
+    if(s.montantFracRupture>0) fracRupture={jours:s.joursFracRestants,montantNet:s.montantFracRupture,montantBrut:s.montantFracRuptureBrut||0};
     const totalNet=(s.montantNonVersesNet||0)+(s.montantEnCoursNet||0);
     const totalBrut=(s.montantNonVersesBrut||0)+(s.montantEnCoursBrut||0);
     if(totalNet>0) indemConges={montantNet:totalNet,montantBrut:totalBrut,
@@ -9613,11 +9618,11 @@ function calcSoldeToutCompte(c, key){
   // Indemnité de rupture
   let indemRupture=null;
   if(aIndemniteRupture){
-    const ir=calcIndemniteRupture(c,dateFinContrat,indemConges?.montantBrut||0,regul?.montantBrut||0);
+    const ir=calcIndemniteRupture(c,dateFinContrat,(indemConges?.montantBrut||0)+(fracRupture?.montantBrut||0),regul?.montantBrut||0);
     if(ir) indemRupture={montantBrut:ir.montantBrut};
   }
   
-  return {regul, indemConges, indemPreavis, indemRupture, dateFinContrat};
+  return {regul, indemConges, fracRupture, indemPreavis, indemRupture, dateFinContrat};
 }
 
 // ─── ENCART SOLDE DE TOUT COMPTE (affiché en bas de la fiche du mois de clôture) ───────────
@@ -9638,6 +9643,11 @@ function buildSoldeToutCompteHtml(c, recap, solde, ficheValide){
     html+=`<div style="${ls}"><span>${solde.indemConges.label}${pastilleAide('ICCP')}</span><span style="${vs}">${solde.indemConges.montantNet.toFixed(2)} € net</span></div>`;
     totalSoldeNet+=parseFloat(solde.indemConges.montantNet||0);
     totalSoldeBrut+=parseFloat(solde.indemConges.montantBrut||0);
+  }
+  if(solde.fracRupture){
+    html+=`<div style="${ls}"><span>Jours de fractionnement non pris (${solde.fracRupture.jours} j)${pastilleAide('fractionnement-conges')}</span><span style="${vs}">${solde.fracRupture.montantNet.toFixed(2)} € net</span></div>`;
+    totalSoldeNet+=parseFloat(solde.fracRupture.montantNet||0);
+    totalSoldeBrut+=parseFloat(solde.fracRupture.montantBrut||0);
   }
   if(solde.indemPreavis){
     const sensLabel=solde.indemPreavis.sens==='remboursement'?' (à rembourser)':'';
@@ -21941,11 +21951,19 @@ function renderRupture(c, cont, calculLance){
   // 18/11/2026 : congés et régularisation retenus pour la base de l'indemnité de rupture de l'encart, comme dans le
   // solde de tout compte et le simulateur (demandé par Sophie le 18/11/2026).
   let cgBaseIrSitBrut=0;
+  // 02/12/2026 : jours de fractionnement non pris à la date de situation, affichés avec le solde des congés et
+  // compris dans la base de l'indemnité de rupture, comme dans l'estimation et l'encadré (décidé par Sophie le 02/12/2026).
+  const fracSit=dateSit?calcSoldeFractionnementRupture(c,dateSit):{joursFracRestants:0,montantFracRupture:0,montantFracRuptureBrut:0};
+  const fracSitHtml=fracSit.montantFracRupture>0?`
+        <div style="display:flex;justify-content:space-between;font-size:13px">
+          <span>Jours de fractionnement non pris</span>
+          <span><strong>${fracSit.joursFracRestants} j</strong> — ${fracSit.montantFracRupture} € net (${fracSit.montantFracRuptureBrut} € brut)</span>
+        </div>`:'';
   const regulSitNet=aCycleRegulRupture(c)?(calcRegularisationDefinitive(c).diffNet||0):0;
   // 14/09/2026 (Sophie, point 26) : type du contrat en vigueur à la date de situation, pas celui de départ
   if(((getVersionActive(c,dateSit||new Date())||{}).tc||c.tc)==='52'){
     const s=calcSoldeConges52(c,dateSit||new Date());
-    cgBaseIrSitBrut=(s.montantAcquisBrut||0)+(s.montantEnCoursBrut||0);
+    cgBaseIrSitBrut=(s.montantAcquisBrut||0)+(s.montantEnCoursBrut||0)+(fracSit.montantFracRuptureBrut||0);
     soldeCongesHtml=`<div style="margin-bottom:14px">
       <div style="font-size:13px;font-weight:600;color:var(--tx2);margin-bottom:4px;display:flex;align-items:center;justify-content:space-between">Solde des congés${pastilleAide('ICCP')}</div>
       <div style="display:grid;gap:6px">
@@ -21956,11 +21974,11 @@ function renderRupture(c, cont, calculLance){
         <div style="display:flex;justify-content:space-between;font-size:13px">
           <span>Jours en cours d'acquisition</span>
           <span><strong>${s.joursEnCoursRestants} j</strong> — ${s.montantEnCoursNet} € net (${s.montantEnCoursBrut} € brut)</span>
-        </div>
+        </div>${fracSitHtml}
       </div></div>`;
   } else {
     const s=calcSoldeConges46(c);
-    cgBaseIrSitBrut=(s.montantNonVersesBrut||0)+(s.montantEnCoursBrut||0);
+    cgBaseIrSitBrut=(s.montantNonVersesBrut||0)+(s.montantEnCoursBrut||0)+(fracSit.montantFracRuptureBrut||0);
     soldeCongesHtml=`<div style="margin-bottom:14px">
       <div style="font-size:13px;font-weight:600;color:var(--tx2);margin-bottom:4px;display:flex;align-items:center;justify-content:space-between">Solde des congés${pastilleAide('ICCP')}</div>
       <div style="display:grid;gap:6px">
@@ -21971,7 +21989,7 @@ function renderRupture(c, cont, calculLance){
         <div style="display:flex;justify-content:space-between;font-size:13px">
           <span>Congés en cours d'acquisition</span>
           <span><strong>${s.joursEnCours} j</strong> — ${s.montantEnCoursNet} € net (${s.montantEnCoursBrut} € brut)</span>
-        </div>
+        </div>${fracSitHtml}
       </div></div>`;
   }
 
@@ -22205,13 +22223,14 @@ function renderRupture(c, cont, calculLance){
     const avecProjSim=fnP=>projSim?projSim.executer(fnP):fnP(c);
     if(srcActifSim.tc==='52'){
       const s=avecProjSim(cX=>calcSoldeConges52(cX,dateFinContrat||dateSit));
-      cgBaseIrSimBrut=(s.montantAcquisBrut||0)+(s.montantEnCoursBrut||0);
+      // 02/12/2026 : jours de fractionnement non pris compris dans la base, comme les congés (décidé par Sophie le 02/12/2026).
+      cgBaseIrSimBrut=(s.montantAcquisBrut||0)+(s.montantEnCoursBrut||0)+(s.montantFracRuptureBrut||0);
       if(s.montantAcquisBrut>0){lignes.push({label:'Solde congés acquis',net:s.montantAcquisNet,brut:s.montantAcquisBrut});totalNet+=s.montantAcquisNet;totalBrut+=s.montantAcquisBrut;}
       if(s.montantEnCoursBrut>0){lignes.push({label:'Congés en cours',net:s.montantEnCoursNet,brut:s.montantEnCoursBrut});totalNet+=s.montantEnCoursNet;totalBrut+=s.montantEnCoursBrut;}
       if(s.montantFracRupture>0){lignes.push({label:'Jours de fractionnement non pris ('+s.joursFracRestants+' j)',net:s.montantFracRupture,brut:s.montantFracRuptureBrut});totalNet+=s.montantFracRupture;totalBrut+=s.montantFracRuptureBrut;}
     } else {
       const s=avecProjSim(cX=>calcSoldeConges46(cX,dateFinContrat||dateSit));
-      cgBaseIrSimBrut=(s.montantNonVersesBrut||0)+(s.montantEnCoursBrut||0);
+      cgBaseIrSimBrut=(s.montantNonVersesBrut||0)+(s.montantEnCoursBrut||0)+(s.montantFracRuptureBrut||0);
       if(s.montantNonVersesBrut>0){lignes.push({label:'Congés acquis non versés',net:s.montantNonVersesNet,brut:s.montantNonVersesBrut});totalNet+=s.montantNonVersesNet;totalBrut+=s.montantNonVersesBrut;}
       if(s.montantEnCoursBrut>0){lignes.push({label:'Congés en cours',net:s.montantEnCoursNet,brut:s.montantEnCoursBrut});totalNet+=s.montantEnCoursNet;totalBrut+=s.montantEnCoursBrut;}
       if(s.montantFracRupture>0){lignes.push({label:'Jours de fractionnement non pris ('+s.joursFracRestants+' j)',net:s.montantFracRupture,brut:s.montantFracRuptureBrut});totalNet+=s.montantFracRupture;totalBrut+=s.montantFracRuptureBrut;}
