@@ -3484,6 +3484,16 @@ function hSupDuReg(c, clause52, debStr, finStr, fichesExtra){
 function majMensuRecapReg(r){
   return r?(parseFloat(r.hMensuMaj||0)*parseFloat(r.txNetExact||0)*(parseFloat(r.majSup||0)/100)):0;
 }
+// 03/12/2026 : mensualisation nette du mois pour la régularisation, majoration des heures sup mensualisées
+// comprise — celle affichée sur la feuille (mensualisation brute arrondie, voir mensuBaseNet dans calcRecapFiche),
+// quand les heures sont celles du mois entier. Heures au prorata, ou copie figée d'une feuille validée avant cette
+// date : l'ancien calcul (heures × taux net non arrondi).
+function mensuNetRecapReg(r,hMensuUtil){
+  if(!r) return 0;
+  const h=hMensuUtil===undefined?(r.hMensu||0):hMensuUtil;
+  if(r.salMensuTotNet!==undefined&&Math.abs(h-(r.hMensu||0))<1e-9) return parseFloat(r.salMensuTotNet);
+  return h*parseFloat(r.txNetExact||0)+majMensuRecapReg(r);
+}
 // 14/09/2026 (Sophie) : une période du contrat (contrat de départ ou avenant) entre dans la régularisation si elle
 // est en 46 semaines ou moins (hors occasionnel), ou en 52 semaines avec la clause cochée sur CETTE version.
 // Règle unique de l'onglet Régularisation, du paiement au passage et de la rupture. Seul un passage vers une
@@ -3904,8 +3914,8 @@ function calcRegulOnglet(c, opts){
               // 46→46 : cumuler avant + après avenant (zone régularisable = tout le mois, rien ne se perd)
               const recapAvant=ficheMois?calcRecapFiche(c,ficheMois,null,veilleAvenantReg,veilleAvenantReg,avenantDuMoisReg.dateAvenant,'avant'):null;
               const recapApres=ficheMois?calcRecapFiche(c,ficheMois,avenantDuMoisReg.dateAvenant,null,avenantDuMoisReg.dateAvenant,avenantDuMoisReg.dateAvenant,'apres'):null;
-              const mensuAvant=recapAvant?parseFloat(((recapAvant.hMensu||0)*(recapAvant.txNetExact||0)+majMensuRecapReg(recapAvant)-(recapAvant.montantAbsences||0)).toFixed(2)):0;
-              const mensuApres=recapApres?parseFloat(((recapApres.hMensu||0)*(recapApres.txNetExact||0)+majMensuRecapReg(recapApres)-(recapApres.montantAbsences||0)).toFixed(2)):0;
+              const mensuAvant=recapAvant?parseFloat((mensuNetRecapReg(recapAvant)-(recapAvant.montantAbsences||0)).toFixed(2)):0;
+              const mensuApres=recapApres?parseFloat((mensuNetRecapReg(recapApres)-(recapApres.montantAbsences||0)).toFixed(2)):0;
               montantMensu=parseFloat((mensuAvant+mensuApres).toFixed(2));
               mensuMoitiesReg={avant:mensuAvant, apres:mensuApres};
               txNetMois=parseFloat(recapApres?.txNetExact||0);
@@ -3928,14 +3938,14 @@ function calcRegulOnglet(c, opts){
               // occ→46 ou 52→46 : partie après avenant reste régularisable, avant avenant définitivement perdu
               const recapMois=ficheMois?calcRecapFiche(c,ficheMois,avenantDuMoisReg.dateAvenant,null,avenantDuMoisReg.dateAvenant,avenantDuMoisReg.dateAvenant,'apres'):null;
               txNetMois=parseFloat(recapMois?.txNetExact||0);
-              montantMensu=parseFloat(((recapMois?.hMensu||0)*(recapMois?.txNetExact||0)+majMensuRecapReg(recapMois)-(recapMois?.montantAbsences||0)).toFixed(2));
+              montantMensu=parseFloat((mensuNetRecapReg(recapMois)-(recapMois?.montantAbsences||0)).toFixed(2));
               debutMoisRegul=avenantDuMoisReg.dateAvenant; finMoisRegul=finMoisComplet;
               zoneDeb=avenantDuMoisReg.dateAvenant; zoneFin=finMoisComplet;
             } else if(avenantDuMoisReg&&partieAvantRegul){
               // Partie d'avant seulement (46 → 52 sans clause, 52 avec clause → 52 sans clause) : l'après est perdu
               const recapMois=ficheMois?calcRecapFiche(c,ficheMois,null,veilleAvenantReg,veilleAvenantReg,avenantDuMoisReg.dateAvenant,'avant'):null;
               txNetMois=parseFloat(recapMois?.txNetExact||0);
-              montantMensu=parseFloat(((recapMois?.hMensu||0)*(recapMois?.txNetExact||0)+majMensuRecapReg(recapMois)-(recapMois?.montantAbsences||0)).toFixed(2));
+              montantMensu=parseFloat((mensuNetRecapReg(recapMois)-(recapMois?.montantAbsences||0)).toFixed(2));
               debutMoisRegul=debutMoisComplet; finMoisRegul=veilleAvenantReg||finMoisComplet;
               zoneDeb=debutMoisComplet; zoneFin=veilleAvenantReg||finMoisComplet;
             } else if(avenantDuMoisReg){
@@ -3955,7 +3965,7 @@ function calcRegulOnglet(c, opts){
               const txNetMoisComplet=parseFloat(recapMoisComplet?.txNetExact||0);
               // 13/09/2026 (Sophie) : majoration des heures sup mensualisées comprise, des deux côtés (voir hSupDuReg) —
               // montantAbsences entier retiré, sa part de majoration comprise.
-              const montantMensuComplet=Math.max(0,hMensuRegComplet*txNetMoisComplet+majMensuRecapReg(recapMoisComplet)-(recapMoisComplet?.montantAbsences||0));
+              const montantMensuComplet=Math.max(0,(recapMoisComplet?mensuNetRecapReg(recapMoisComplet,hMensuRegComplet):0)-(recapMoisComplet?.montantAbsences||0));
               const hTheoPortion=calcHTheoReg(debutMois,finMois);
               // 21/09/2026 (Sophie, ligne 67) : dénominateur = somme des deux moitiés, pas le mois entier. Le mois entier
               // compte ses semaines à cheval sur les mois voisins, les deux moitiés aussi : rapporter une moitié au mois
@@ -3985,7 +3995,7 @@ function calcRegulOnglet(c, opts){
               const recapMois=ficheMois?calcRecapFiche(c,ficheMois):null;
               txNetMois=parseFloat(recapMois?.txNetExact||0);
               // 13/09/2026 (Sophie) : majoration des heures sup mensualisées comprise, des deux côtés (voir hSupDuReg)
-              montantMensu=parseFloat(Math.max(0,hMensuReg*txNetMois+majMensuRecapReg(recapMois)-(recapMois?.montantAbsences||0)).toFixed(2));
+              montantMensu=parseFloat(Math.max(0,(recapMois?mensuNetRecapReg(recapMois,hMensuReg):0)-(recapMois?.montantAbsences||0)).toFixed(2));
             }
             // 17/08/2026 (Sophie) : anniversaire ET avenant le même mois — la part encore
             // régularisable calculée ci-dessus (calcul avenant inchangé) se répartit en plus entre les
@@ -9746,7 +9756,8 @@ function valeurHeureCongesMois(c, key){
     const majVH=parseFloat((rVH&&rVH.hMensuMaj)||0)||0;
     const partVH=hMeVH>0?majVH/hMeVH:0;
     const tauxVH=(1-partVH)*txVH+partVH*txVH*(1+(parseFloat((rVH&&rVH.majSup)||0)||0)/100);
-    const netVH=hMeVH*tauxVH/hThVH;
+    // 03/12/2026 : mensualisation nette affichée (brute arrondie, voir mensuBaseNet) quand le calcul la fournit.
+    const netVH=(rVH.salMensuTotNet!==undefined?parseFloat(rVH.salMensuTotNet):hMeVH*tauxVH)/hThVH;
     return {net:netVH, brut:netVH/coVH};
   };
   if(fVH._recapCache) return lireVH(fVH._recapCache);
@@ -9885,7 +9896,9 @@ function buildRecapHtml(recap, solde, regul52, c, masquerBase){
     const _hMensuTotHaut=parseFloat(recap.hMensu||0);
     const _majSupPct=(recap.majSup||0)/100;
     const _txN=parseFloat(recap.txNetExact||0);
-    const _salMensuTotHaut=parseFloat((_hMensuTotHaut*_txN).toFixed(2)); // HN+HS combinées, sans majoration
+    // HN+HS combinées, sans majoration. 03/12/2026 : mensualisation brute arrondie (salMensuBaseNet) ; l'ancien
+    // calcul reste pour les copies figées des feuilles validées avant cette date.
+    const _salMensuTotHaut=recap.salMensuBaseNet!==undefined?parseFloat(recap.salMensuBaseNet):parseFloat((_hMensuTotHaut*_txN).toFixed(2));
     html+=ligneG('Heures mensualisées', (_hMensuTotHaut||0).toFixed(2)+' h', false, '', true);
     if(_hMaj>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx3)">dont '+_hMaj.toFixed(2)+' h supplémentaires</td></tr>';
     html+=ligneG('Salaire net mensuel de base', _txN&&_hMensuTotHaut?_salMensuTotHaut.toFixed(2)+' € net':'');
@@ -9908,7 +9921,10 @@ function buildRecapHtml(recap, solde, regul52, c, masquerBase){
       const txBrutR=_txN/coefNR;
       const txNetMajR=txBrutR*(1+_majSupPct)*coefNR;
       const _majSeuleHaut=txNetMajR-_txN; // le seul supplément de majoration (déjà inclus dans la ligne "Heures mensualisées" pour sa part de base)
-      const salMajSeule=parseFloat((_hMaj*_majSeuleHaut).toFixed(2));
+      // 03/12/2026 : règle B — majoration nette = mensualisation nette totale − base nette (voir mensuMajNet)
+      const salMajSeule=recap.salMensuTotNet!==undefined
+        ?parseFloat((parseFloat(recap.salMensuTotNet)-_salMensuTotHaut).toFixed(2))
+        :parseFloat((_hMaj*_majSeuleHaut).toFixed(2));
       const _hAbsHSMaj=parseFloat(recap.hAbsHS||0);
       if(_hAbsHSMaj>0){
         const _montantAbsMajL=parseFloat(recap.montantAbsMaj||0);
@@ -13888,6 +13904,18 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
   const coefNetR=coeff.valeur||0.7811975; // 27/07/2026 (correctif Sophie) : même coefficient daté que
   // txNet ci-dessus (mois de la fiche), au lieu du coefficient d'aujourd'hui — sinon la majoration
   // des heures sup/complémentaires utilisait un taux différent du salaire de base dans le même calcul
+  // 03/12/2026 : la mensualisation BRUTE est arrondie au centime (comme dans le formulaire et le contrat), puis
+  // passée au net et arrondie — chaque montant affiché est arrondi, le total est la somme des montants affichés
+  // (décidé par Sophie le 03/12/2026). Avant : taux net non arrondi × heures, un centime d'écart possible avec le
+  // formulaire (5,7988 € × 121,33 h : 549,63 sur la feuille contre 549,64 attendu par l'employeur).
+  // Heures sup mensualisées (règle B, décidée le 03/12/2026) : le net TOTAL part de la mensualisation brute totale
+  // arrondie (majoration comprise, celle du formulaire) ; la base nette part de son propre brut arrondi ; la
+  // majoration nette est la différence des deux.
+  const mensuBaseNet=parseFloat((parseFloat((txBrut*hMensu).toFixed(2))*coefNetR).toFixed(2));
+  const mensuTotNet=hMensuMaj>0
+    ?parseFloat((parseFloat((txBrut*hMensuNorm+txBrut*hMensuMaj*(1+majSup52)).toFixed(2))*coefNetR).toFixed(2))
+    :mensuBaseNet;
+  const mensuMajNet=parseFloat((mensuTotNet-mensuBaseNet).toFixed(2));
   const reposHebdo=sourceActif.reposHebdo||0;
   let nbJoursPrevu=0;
   fiche.jours.forEach(j=>{
@@ -16403,8 +16431,9 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
       // un horaire variable ; les textes trouvés — impôts, EBP — n'ont pas de notion de semaine)
       const txNetMaj=txBrut*(1+majSup52)*coefNetR;
       const majSeule=txNetMaj-txNetPrecis; // le seul supplément de majoration, pas le taux HS complet
-      const mensuUnique=hMensu*txNetPrecis; // HN+HS combinées, au taux de base, sans majoration
-      const majStructurelleBrute=hMensuMaj*majSeule;
+      // 03/12/2026 : montants affichés de la feuille (mensualisation brute arrondie, voir mensuBaseNet)
+      const mensuUnique=mensuBaseNet; // HN+HS combinées, au taux de base, sans majoration
+      const majStructurelleBrute=mensuMajNet;
       const montantAbsNorm=parseFloat((mensuUnique*hAbs/hTheoriques).toFixed(2));
       const montantAbsMaj=parseFloat((majStructurelleBrute*hAbs/hTheoriques).toFixed(2));
       montantAbsences=parseFloat((montantAbsNorm+montantAbsMaj).toFixed(2));
@@ -16413,7 +16442,7 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
       hAbsHS=hAbsDeduitHS;
       hAbsNorm=parseFloat(Math.max(0,hAbs-hAbsHS).toFixed(4));
     } else {
-      const tauxHAbs=(hMensu*txNetPrecis)/hTheoriques;
+      const tauxHAbs=mensuBaseNet/hTheoriques; // 03/12/2026 : mensualisation nette affichée (voir mensuBaseNet)
       montantAbsences=parseFloat((tauxHAbs*hAbs).toFixed(2));
     }
   }
@@ -16429,7 +16458,7 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
     }
     return t+(j.heureDebPrev&&j.heureFinPrev?(toM(j.heureFinPrev)-toM(j.heureDebPrev))/60:0);
   },0);
-  const tauxHAbsJ=hTheoriques>0?(hMensu*txNetPrecis)/hTheoriques:txNetPrecis;
+  const tauxHAbsJ=hTheoriques>0?mensuBaseNet/hTheoriques:txNetPrecis; // 03/12/2026 : voir mensuBaseNet
   const montantAbsSansPartielles=Math.max(0,montantAbsences-parseFloat((tauxHAbsJ*hAbsPartielles).toFixed(2)));
   joursEnMoins=hMoyParJour>0&&txNetPrecis>0?parseFloat((montantAbsSansPartielles/txNetPrecis/hMoyParJour).toFixed(1)):0;
   nbJoursTrav=parseFloat((nbJoursMoisContrat+joursEnPlus-joursEnMoins).toFixed(1));
@@ -16608,7 +16637,9 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
   } else {
     // hComp = heures complémentaires avec leur majoration, hSup = base + majoration des heures sup, hSupDeplace =
     // majoration seule
-    salaireNetBrut=hMensuNorm*txNetPrecis+hMensuMaj*txNetMajR
+    // 03/12/2026 : mensualisation nette affichée (mensualisation brute arrondie, voir mensuTotNet) au lieu de
+    // hMensuNorm*txNetPrecis+hMensuMaj*txNetMajR.
+    salaireNetBrut=mensuTotNet
       +hComp*(1+majComp)*txNetPrecis+hSup*(1+majSup)*txNetPrecis+hSupDeplace*majSup*txNetPrecis - montantAbsences
       +hMajFerie*(1+majFeriePct)*txNetPrecis+hMajFeriePrevu*majFeriePct*txNetPrecis+hMajRepos*(1+majReposPct)*txNetPrecis+hReposMajSeule*majReposPct*txNetPrecis+hFerieMajSeule*majFeriePct*txNetPrecis+h1erMaiMajSeule*maj1erMaiPct*txNetPrecis+hMaj1erMai*(1+maj1erMaiPct)*txNetPrecis;
   }
@@ -17013,7 +17044,8 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
         const hJCg=getHJourCongesNonDeduit(c,j.date,j.jourSemaine);
         const partMajCgJ=hMensu>0?parseFloat(sourceActif.hMensuMaj||0)/hMensu:0;
         const tauxCgJ=(1-partMajCgJ)*txNetPrecis+partMajCgJ*txNetPrecis*(1+((sourceActif.majSup||0)/100));
-        const montantJourCg=hTheoriques>0?(hMensu*tauxCgJ/hTheoriques)*hJCg:hJCg*txNetVeille;
+        // 03/12/2026 : hMensu*tauxCgJ remplacé par la mensualisation nette affichée, majoration comprise (mensuTotNet).
+        const montantJourCg=hTheoriques>0?(mensuTotNet/hTheoriques)*hJCg:hJCg*txNetVeille;
         if(window.DEBUG_CGAM)console.log('[CGAM-montantJourCg]',j.date,'| statut:',j.statut,'| hSemJ:',hSemJ,'| txNetVeille:',txNetVeille,'| dateVeille:',dateToStr(dateVeille),'| montantJourCg:',montantJourCg);
         montantCongesPayesMois+=montantJourCg;
         nbCongesPayesMois++;
@@ -17024,7 +17056,7 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
         // (heures > 0) sont comptés dans le « (N j) ».
         const hJourCND=getHJourCongesNonDeduit(c,j.date,j.jourSemaine);
         if(hJourCND>0){
-          if(hTheoriques>0) montantCongesNonAcquis+=(hMensu*txNetPrecis/hTheoriques)*hJourCND;
+          if(hTheoriques>0) montantCongesNonAcquis+=(mensuBaseNet/hTheoriques)*hJourCND; // 03/12/2026 : voir mensuBaseNet
           nbCongesNonAcquis++;
         }
       }
@@ -17106,6 +17138,9 @@ function calcRecapFiche(c,fiche,dateDebPeriode,dateFinPeriode,dateRefStr,dateAve
     nbAbsEnfantTotal:nbAbsEnfantTotalAff,
     absEnfantParAnnee:absEnfantParAnneeAff,
     txNet:txNet.toFixed(2), txNetExact:txNetPrecis, salaireNet,
+    // 03/12/2026 : mensualisation nette affichée (voir mensuBaseNet). Absents des copies figées des feuilles
+    // validées avant cette date : l'affichage et la régularisation reprennent alors l'ancien calcul.
+    salMensuBaseNet:mensuBaseNet, salMensuTotNet:mensuTotNet,
     indemEntretienTotal:indemEntretienTotal.toFixed(2),
     indemRepasTotal:indemRepasTotal.toFixed(2),
     indemKmTotal:indemKmTotal.toFixed(2),
