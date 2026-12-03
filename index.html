@@ -1764,7 +1764,7 @@ function renderAuj(){
     const jour=fiche?fiche.jours.find(j=>parseInt(j.date.split('-')[2])===_jourNum):null;
     const arrFait=!!(jour&&jour.heureDebReel);
     const depFait=!!(jour&&jour.heureFinReel);
-    const heureInfo=(arrFait?'Arr : '+jour.heureDebReel:'')+(depFait?' | Dép : '+jour.heureFinReel:'');
+    const heureInfo=[arrFait?'Arr : '+jour.heureDebReel:'',depFait?'Dép : '+jour.heureFinReel:''].filter(Boolean).join(' | ');
     return `<div class="erow" style="cursor:pointer">
       <div style="flex:1" onclick="voirC(${ct.id})">
         <div class="ename">${ct.nom||'?'}</div>
@@ -1829,9 +1829,8 @@ function pointer(id,type){
   if(type==='arr'&&jour.heureDebReel){
     toast('Arrivée déjà enregistrée — modifiez dans la fiche');return;
   }
-  if(type==='dep'&&!jour.heureDebReel){
-    toast('Pointez d’abord l’arrivée');return;
-  }
+  // 03/12/2026 : le départ se pointe même si l'arrivée a été oubliée (demandé par Sophie le 03/12/2026) — l'arrivée se
+  // complète sur la feuille, et la validation refuse une journée prévue ou travaillée sans ses deux heures.
   if(type==='dep'&&jour.heureFinReel){
     toast('Départ déjà enregistré — modifiez dans la fiche');return;
   }
@@ -1902,7 +1901,9 @@ function clicArrivee(idContrat){
     const jour = fiche.jours[jIdx];
 
     // Si l’arrivée n’est PAS encore faite → pointer normalement
-    if(!jour.heureDebReel){
+    // 03/12/2026 : sauf si le départ est déjà pointé (arrivée oubliée) — l'heure actuelle serait après le départ ;
+    // on ouvre la feuille pour saisir l'arrivée.
+    if(!jour.heureDebReel&&!jour.heureFinReel){
         pointer(idContrat, 'arr');
         return;
     }
@@ -8826,6 +8827,15 @@ function imprimerFiche(contratId,key){
   win.document.close();
 }
          
+// 03/12/2026 : à l'enregistrement d'une feuille, signale les jours aux heures inversées (début après la fin) — même
+// contrôle que la validation, qui les refuse. L'enregistrement n'est pas bloqué : une seule ligne fausse ne doit pas
+// empêcher de garder le reste de la saisie (demandé par Sophie le 03/12/2026).
+function alerteHeuresInversees(c,key){
+  const f=c&&c.fiches&&c.fiches[key]; if(!f) return;
+  const jours=(f.jours||[]).filter(j=>(j.heureDebReel&&j.heureFinReel&&toM(j.heureDebReel)>=toM(j.heureFinReel))
+    ||(j.heureDebPrev&&j.heureFinPrev&&toM(j.heureDebPrev)>=toM(j.heureFinPrev))).map(j=>'le '+parseInt(j.date.split('-')[2]));
+  if(jours.length) alerte('Heures inversées '+jours.join(', ')+' : l’heure de début doit être avant l’heure de fin.');
+}
 function enregistrerFiche(contratId,key){
   const c=S.contrats.find(x=>x.id==contratId);
   if(!c||!c.fiches||!c.fiches[key])return;
@@ -8858,6 +8868,7 @@ function enregistrerFiche(contratId,key){
       if(btnEnregF1) btnEnregF1.textContent='✓ Enregistré';
       basculerMemo(contratId,key,true); // 03/12/2026 : le mémo repasse en lecture
       toast('Feuille enregistrée ✓');
+      alerteHeuresInversees(c,key);
     }).catch(()=>{hideLoader();toast('⚠ Erreur de sauvegarde')});
   } else {
     S.ficheModifiee=false;
@@ -8868,6 +8879,7 @@ function enregistrerFiche(contratId,key){
     if(btnEnregF2) btnEnregF2.textContent='✓ Enregistré';
     basculerMemo(contratId,key,true); // 03/12/2026 : le mémo repasse en lecture
     toast('Feuille enregistrée ✓');
+    alerteHeuresInversees(c,key);
   }
 }
  function majRecapFiche(contratId,key){
