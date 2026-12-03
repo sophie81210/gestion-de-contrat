@@ -1304,7 +1304,8 @@ function getContratsCompresses(){
   return S.contrats.map(c=>{
     const fichesClean={};
     Object.entries(c.fiches||{}).forEach(([k,f])=>{
-      if(k>moisActuel&&!f.valide&&!porteUneSaisieFut(f)) return;
+      // 03/12/2026 : une feuille future dont le mémo a été modifié est aussi conservée.
+      if(k>moisActuel&&!f.valide&&!porteUneSaisieFut(f)&&f.memo===undefined) return;
       const joursClean=(f.jours||[]).map(j=>{
         const hasData=j.statut||j.heureDebReel||j.heureFinReel||j.heureDebPrev||j.heureFinPrev||j.note||j.km||(j.repas&&j.repas.some(r=>r))||j.planVarPrevu;
         if(!hasData) return {date:j.date,jourSemaine:j.jourSemaine,semKey:j.semKey};
@@ -6271,6 +6272,23 @@ function ouvrirFiche(contratId,key){
         ${buildRecapPajemploi(recap, c, calcSoldeToutCompte(c, key)?.regul)}
       </table>
     </div>`}
+    ${(()=>{
+      // 03/12/2026 : cadre « Mémo » (voir memoAffiche) — modifiable tant que la feuille n'est pas validée,
+      // lecture seule ensuite et dans la vue employeur (demandé par Sophie le 03/12/2026).
+      // Affiché en simple texte ; le crayon ouvre la saisie, pour éviter un effacement accidentel (demandé
+      // par Sophie le 03/12/2026). Hauteur ajustée au contenu, en lecture comme en saisie.
+      const memoTxt=memoAffiche(c,key);
+      const memoFige=fiche.valide||estLectureSeuleEmployeur();
+      if(memoFige&&!memoTxt) return '';
+      return `<div class="card" style="margin-top:10px">
+      <div class="ctitle">Mémo${memoFige?'':`<button onclick="basculerMemo(${contratId},'${key}')" style="background:none;border:none;cursor:pointer;font-size:14px;color:var(--tx2);padding:2px 4px" title="Modifier le mémo">✏️</button>`}</div>
+      <div id="memo-lect-${contratId}-${key}" style="white-space:pre-wrap;font-size:13px;line-height:1.5;${memoTxt?'':'color:var(--tx3);font-style:italic'}">${memoTxt?echapperMemo(memoTxt):'Aucun mémo'}</div>
+      ${memoFige?'':`<textarea id="memo-${contratId}-${key}" rows="2"
+        placeholder="Petits arrangements que l'App ne calcule pas (une heure à compenser plus tard…). Ce texte est repris sur la feuille du mois suivant."
+        oninput="majMemo(${contratId},'${key}',this.value);ajusterHauteurMemo(this)"
+        style="display:none;width:100%;box-sizing:border-box;font-family:inherit;font-size:13px;line-height:1.5;padding:8px;border:1px solid var(--mb);border-radius:var(--rs);resize:none;overflow:hidden;background:#fff">${echapperMemo(memoTxt)}</textarea>`}
+    </div>`;
+    })()}
     <div style="text-align:center;padding:14px 0">
       ${fiche.valide
         ?`<span style="color:var(--vt);font-size:13px;font-weight:600">✓ Feuille validée — lecture seule</span>
@@ -8770,6 +8788,7 @@ function imprimerFiche(contratId,key){
   <h3>Récapitulatif</h3>
   <table style="font-size:13px">${buildRecapHtml(recap, calcSoldeToutCompte(c, key), null, c)}</table>
  <h3 style="margin-top:16px;font-weight:700;color:#333">Déclaration Pajemploi</h3><table style="font-size:13px">${buildRecapPajemploi(recap, c, calcSoldeToutCompte(c, key)?.regul)}</table>
+  ${(()=>{ const memoPdf=memoAffiche(c,key).trim(); return memoPdf?'<h3 style="margin-top:16px">Mémo</h3><div style="font-size:10px;white-space:pre-wrap;border:1px solid #ccc;padding:6px">'+echapperMemo(memoPdf)+'</div>':''; })()}
   ${(()=>{
     const soldePdf=calcSoldeToutCompte(c, key);
     if(!soldePdf) return '';
@@ -8827,6 +8846,7 @@ function enregistrerFiche(contratId,key){
       if(bandeau) bandeau.style.display='none';
       const btnEnregF1=document.getElementById('btn-enreg-fiche-'+contratId+'-'+key);
       if(btnEnregF1) btnEnregF1.textContent='✓ Enregistré';
+      basculerMemo(contratId,key,true); // 03/12/2026 : le mémo repasse en lecture
       toast('Feuille enregistrée ✓');
     }).catch(()=>{hideLoader();toast('⚠ Erreur de sauvegarde')});
   } else {
@@ -8836,6 +8856,7 @@ function enregistrerFiche(contratId,key){
     if(bandeau) bandeau.style.display='none';
     const btnEnregF2=document.getElementById('btn-enreg-fiche-'+contratId+'-'+key);
     if(btnEnregF2) btnEnregF2.textContent='✓ Enregistré';
+    basculerMemo(contratId,key,true); // 03/12/2026 : le mémo repasse en lecture
     toast('Feuille enregistrée ✓');
   }
 }
@@ -11103,6 +11124,8 @@ function _validerFicheSuite(contratId,key,c){
   // Recalculer aussi l'année AM suivante si le mois validé peut affecter des fiches suivantes
   const anneeAmSuivante=anneeAm+1;
   if(S.congesAM&&S.congesAM[anneeAmSuivante]) majFichesCgAm(anneeAmSuivante,false);
+  // 03/12/2026 : le mémo affiché (éventuellement repris du mois précédent) est figé dans la feuille validée.
+  if(c.fiches[key].memo===undefined){ const memoV=memoAffiche(c,key); if(memoV) c.fiches[key].memo=memoV; }
   // Valider la fiche
   c.fiches[key].valide=true;c.fiches[key].complete=true;
   // 03/10/2026 (Sophie) : rappel du terme du CDD a la validation de SA feuille, a chaque fois — c'est le
@@ -11207,6 +11230,56 @@ function _validerFicheSuite(contratId,key,c){
 function moisSuivantKey(key){
   const [ky,km]=key.split('-').map(Number);
   return km<12?ky+'-'+String(km+1).padStart(2,'0'):(ky+1)+'-01';
+}
+
+// 03/12/2026 : cadre « Mémo » de la feuille de présence — texte libre pour les arrangements que l'App ne
+// calcule pas (demandé par Sophie le 03/12/2026). Aucun calcul ne le lit.
+// fiche.memo absent = jamais modifié sur cette feuille : elle affiche alors le mémo du mois précédent (qui
+// peut lui-même venir du mois d'avant). Dès qu'on y touche, la feuille garde son propre texte, même vide.
+// Une feuille validée sans mémo (toutes celles d'avant le 03/12/2026) n'affiche rien et ne transmet rien.
+function memoAffiche(c,key,profondeur){
+  const f=c&&c.fiches&&c.fiches[key];
+  if(!f) return '';
+  if(f.memo!==undefined) return f.memo||'';
+  if(f.valide) return '';
+  if((profondeur||0)>240) return '';
+  const [ky,km]=key.split('-').map(Number);
+  const keyPrec=km>1?ky+'-'+String(km-1).padStart(2,'0'):(ky-1)+'-12';
+  return memoAffiche(c,keyPrec,(profondeur||0)+1);
+}
+function echapperMemo(t){ return String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function majMemo(contratId,key,val){
+  const c=S.contrats.find(x=>x.id==contratId);
+  if(!c||!c.fiches||!c.fiches[key]||c.fiches[key].valide||estLectureSeuleEmployeur()) return;
+  c.fiches[key].memo=val;
+  localStorage.setItem('cam_c',JSON.stringify(getContratsCompresses()));
+  S.ficheModifiee=true;
+  _contratsModifies.add(c.id);
+  const bandeau=document.getElementById('bandeau-non-enregistre');
+  if(bandeau) bandeau.style.display='block';
+  const btnEnreg=document.getElementById('btn-enreg-fiche-'+contratId+'-'+key);
+  if(btnEnreg) btnEnreg.textContent='💾 Enregistrer';
+}
+function ajusterHauteurMemo(el){ if(!el) return; el.style.height='auto'; el.style.height=el.scrollHeight+'px'; }
+// Crayon du mémo : passe du texte affiché à la saisie, et inversement. versLecture=true force le retour en
+// lecture (après l'enregistrement de la feuille).
+function basculerMemo(contratId,key,versLecture){
+  const zone=document.getElementById('memo-'+contratId+'-'+key);
+  const lect=document.getElementById('memo-lect-'+contratId+'-'+key);
+  if(!zone||!lect) return;
+  const enSaisie=zone.style.display!=='none';
+  if(enSaisie||versLecture){
+    if(!enSaisie) return;
+    const txt=zone.value;
+    lect.innerHTML=txt?echapperMemo(txt):'Aucun mémo';
+    lect.style.color=txt?'':'var(--tx3)';
+    lect.style.fontStyle=txt?'':'italic';
+    zone.style.display='none'; lect.style.display='';
+  } else {
+    lect.style.display='none'; zone.style.display='';
+    ajusterHauteurMemo(zone);
+    zone.focus(); zone.setSelectionRange(zone.value.length,zone.value.length);
+  }
 }
 
 function peutDeverrouillerFiche(c,key){
@@ -19353,7 +19426,8 @@ function validerModifAgenda(cid,agid){
       if(key<agDebutStr||key>agFinStr) return;
       const annee=parseInt(key.split('-')[0]);
       const mois=parseInt(key.split('-')[1])-1;
-      if(!semainesChangees){ c.fiches[key]=creerFiche(c,annee,mois); return; }
+      // 03/12/2026 : le mémo de la feuille survit à sa recréation (il ne dépend pas de l'agenda).
+      if(!semainesChangees){ const memoGarde=fiche.memo; c.fiches[key]=creerFiche(c,annee,mois); if(memoGarde!==undefined) c.fiches[key].memo=memoGarde; return; }
       const joursTouches=(fiche.jours||[]).filter(j=>j.date&&semainesChangees.has(getKeyAgenda(getSemISO(j.date),getSemAnnee(j.date))));
       if(!joursTouches.length) return;
       const neuve=creerFiche(c,annee,mois);
