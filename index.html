@@ -20524,7 +20524,19 @@ function calcSoldeConges52(c, dateRupture){
   anneesSC52.forEach(a=>{
     const bornerDixieme=a.estTerminee?null:dateRefIccpStr; // fenêtre complète si terminée, sinon jusqu'à la rupture
     const finFenetreDixieme=a.estTerminee?new Date(a.anneeRef+1,4,31):dateRefIccp;
-    const brutAnnuelA=calcBrutTotal(c,new Date(a.anneeRef,5,1),finFenetreDixieme);
+    let brutAnnuelA=calcBrutTotal(c,new Date(a.anneeRef,5,1),finFenetreDixieme);
+    // 03/12/2026 : les régularisations de congés déjà versées pendant la période entrent dans la base du 10e, comme
+    // dans calcRegul52Annee (tableau « Régularisation congés payés ») — l'encadré de la rupture donnait 745,24 € de
+    // 10e contre 747,01 € au tableau, sur un contrat qui avait reçu 17,70 € de régularisation en août 2025
+    // (corrigé avec l'accord de Sophie le 03/12/2026).
+    {
+      const debFenA=a.anneeRef+'-06', finFenA=dateToStr(finFenetreDixieme).slice(0,7);
+      Object.entries(c.fiches||{}).forEach(([kFA,fFA])=>{
+        if(!fFA.valide||kFA<debFenA||kFA>finFenA) return;
+        const rFA=calcRecapFiche(c,fFA);
+        if(rFA&&rFA.regul52Fiche&&rFA.regul52Fiche.diff>0) brutAnnuelA+=rFA.regul52Fiche.diff/(getParamAt('coefficients',kFA+'-01').valeur||0.7811975);
+      });
+    }
     // 19/10/2026 (Sophie) : meme mise a l'echelle des jours pour enfants a charge que dans
     // calcRegul52Annee ci-dessus. La part de 10eme d'une prise se calcule ensuite en divisant par les
     // jours acquis BONUS COMPRIS, ce qui reste coherent : le 10eme mis a l'echelle les couvre.
@@ -20568,7 +20580,7 @@ function calcSoldeConges52(c, dateRupture){
     // n'a rien a dire. On garde alors le calcul annuel d'origine — un contrat occasionnel, annee
     // 2024 : 0 jour acquis et pourtant un 10e de 11,52 EUR verse par l'ancien calcul. Le supprimer
     // serait un autre changement, que Sophie n'a pas demande.
-    const montantA=joursAcquisA>0
+    let montantA=joursAcquisA>0
       ? Math.max(0,(duPrisesA+duRestantA)-dejaVerseA)
       : Math.max(dixiemeTotalA,dejaVerseA+restantMaintienA)-dejaVerseA;
     if(window.DEBUG_CGAM)console.log('[CGAM-soldeConges52-annee]',a.anneeRef,'| estTerminee:',a.estTerminee,'| restants:',a.restants,'| brutAnnuel:',brutAnnuelA,'| dixiemeTotal:',dixiemeTotalA,'| dejaVerse:',dejaVerseA,'| restantMaintien:',restantMaintienA,'| montant retenu:',montantA);
@@ -20577,6 +20589,26 @@ function calcSoldeConges52(c, dateRupture){
     // TERMINÉE au moment de la rupture — cas d'un contrat rompu en cours d'année, dont l'année
     // d'acquisition se clôt à la rupture — n'exposait que son résultat, jamais les deux montants
     // comparés. L'encart ne pouvait donc pas s'afficher.
+    // 03/12/2026 : année close dont TOUS les jours sont pris — son complément est celui du tableau « Régularisation
+    // congés payés » (calcRegul52Annee), versé sur la feuille qui suit la dernière prise. S'il l'est déjà (ou le sera
+    // sur une feuille du contrat), la rupture n'ajoute rien ; sinon elle verse exactement ce complément. Avant, la
+    // rupture le recalculait et le versait une seconde fois : 52,07 € net de trop sur un contrat rompu au 31/12/2026
+    // (17,70 € déjà versés en août 2025, 34,37 € pour 34,60 € versés en octobre 2026). Corrigé avec l'accord de
+    // Sophie le 03/12/2026.
+    const cgOrigA=(c.conges||{})[a.anneeRef]||{};
+    const regulA=(a.estTerminee&&cgOrigA.restants===0&&!(a.restants>0))?calcRegul52Annee(c,a.anneeRef):null;
+    let regulVerseA=false, regulNetA=0;
+    if(regulA){
+      regulVerseA=moisSuivantKey(regulA.dernierMois)<=keyRuptSC52;
+      regulNetA=regulVerseA?0:(regulA.diff||0);
+      montantA=coefNet>0?regulNetA/coefNet:0;
+    }
+    if(regulA){
+      detailAnneesSC52.push({anneeRef:a.anneeRef, estTerminee:true, joursRestants:0, regulAnnee:true, regulVerse:regulVerseA,
+        maintienNet:parseFloat((regulA.maintienVerse||0).toFixed(2)), dixiemeNet:parseFloat((regulA.dixiemeNet||0).toFixed(2)),
+        dejaVerseNet:parseFloat(((regulA.maintienVerse||0)+(regulVerseA?(regulA.diff||0):0)).toFixed(2)),
+        resteNet:parseFloat(regulNetA.toFixed(2)), dueNet:parseFloat((regulA.du!==undefined?regulA.du:((regulA.maintienVerse||0)+(regulA.diff||0))).toFixed(2))});
+    } else
     detailAnneesSC52.push({anneeRef:a.anneeRef, estTerminee:!!a.estTerminee, joursRestants:Math.ceil(a.restants),
       maintienNet:parseFloat(((dejaVerseA+restantMaintienA)*coefNet).toFixed(2)),
       dixiemeNet:parseFloat((dixiemeTotalA*coefNet).toFixed(2)),
@@ -23026,8 +23058,8 @@ function buildCgAcquisEncarts(c, anneeAcq){
       const dixGagneT=pT.dixieme>pT.maintien;
       const perT=pT.deb===pT.fin?jolieCgT(pT.deb):(jolieCgT(pT.deb)+' au '+jolieCgT(pT.fin));
       return `<tr><td style="${tdT}">${perT}</td><td style="${tdT};text-align:center">${pT.jours} j</td>`
-        +`<td style="${tdT};text-align:right${dixGagneT?'':';font-weight:700'}">${pT.maintien.toFixed(2)} &euro;</td>`
-        +`<td style="${tdT};text-align:right${dixGagneT?';font-weight:700':''}">${pT.dixieme.toFixed(2)} &euro;</td></tr>`;
+        +`<td style="${tdT};text-align:right;white-space:nowrap${dixGagneT?'':';font-weight:700'}">${pT.maintien.toFixed(2)} &euro;</td>`
+        +`<td style="${tdT};text-align:right;white-space:nowrap${dixGagneT?';font-weight:700':''}">${pT.dixieme.toFixed(2)} &euro;</td></tr>`;
     }).join('');
     const totJT=(regulAnCg.prises||[]).reduce((nT,pT)=>nT+pT.jours,0);
     html52+=`<div style="background:#f2eef1;border-radius:8px;padding:10px 12px;margin-bottom:8px">
@@ -23035,9 +23067,9 @@ function buildCgAcquisEncarts(c, anneeAcq){
       <table style="width:100%;border-collapse:collapse">
         <tr style="color:var(--tx2);font-size:11px"><td style="${tdT}">Prise</td><td style="${tdT};text-align:center">Jours</td><td style="${tdT};text-align:right">Maintien</td><td style="${tdT};text-align:right">10&egrave;me</td></tr>
         ${lignesCgT}
-        <tr style="border-top:2px solid rgba(0,0,0,0.38)"><td style="${tdT};font-weight:700">Montant d&ucirc;</td><td style="${tdT};text-align:center;font-weight:700">${totJT} j</td><td colspan="2" style="${tdT};text-align:right;font-weight:700;color:var(--m)">${(regulAnCg.du||0).toFixed(2)} &euro;</td></tr>
-        <tr><td colspan="3" style="${tdT}">D&eacute;j&agrave; vers&eacute; par la mensualisation</td><td style="${tdT};text-align:right">${regulAnCg.maintienVerse.toFixed(2)} &euro;</td></tr>
-        <tr style="border-top:1px solid rgba(0,0,0,0.15)"><td colspan="3" style="${tdT};font-weight:700">${regulAnCg.diff>0?'Compl&eacute;ment &agrave; verser':'Aucun compl&eacute;ment d&ucirc;'}</td><td style="${tdT};text-align:right;font-weight:700;color:${couleurTitreCgOnglet}">${regulAnCg.diff>0?regulAnCg.diff.toFixed(2)+' &euro;':'&mdash;'}</td></tr>
+        <tr style="border-top:2px solid rgba(0,0,0,0.38)"><td style="${tdT};font-weight:700">Montant d&ucirc;</td><td style="${tdT};text-align:center;font-weight:700">${totJT} j</td><td colspan="2" style="${tdT};text-align:right;font-weight:700;color:var(--m);white-space:nowrap">${(regulAnCg.du||0).toFixed(2)} &euro;</td></tr>
+        <tr><td colspan="3" style="${tdT}">D&eacute;j&agrave; vers&eacute; par la mensualisation</td><td style="${tdT};text-align:right;white-space:nowrap">${regulAnCg.maintienVerse.toFixed(2)} &euro;</td></tr>
+        <tr style="border-top:1px solid rgba(0,0,0,0.15)"><td colspan="3" style="${tdT};font-weight:700">${regulAnCg.diff>0?'Compl&eacute;ment &agrave; verser':'Aucun compl&eacute;ment d&ucirc;'}</td><td style="${tdT};text-align:right;font-weight:700;white-space:nowrap;color:${couleurTitreCgOnglet}">${regulAnCg.diff>0?regulAnCg.diff.toFixed(2)+' &euro;':'&mdash;'}</td></tr>
       </table>
         <div style="font-size:11px;color:var(--tx2);margin-top:6px">Le plus favorable est retenu sur chaque prise, en gras. Le 10&egrave;me d&rsquo;une prise vaut le 10&egrave;me de l&rsquo;ann&eacute;e divis&eacute; par les jours acquis, soit ${(cg.acquis>0?(regulAnCg.dixiemeNet/cg.acquis):0).toFixed(2)} &euro; la journ&eacute;e, multipli&eacute; par ses jours d&eacute;compt&eacute;s.</div>
     </div>`;
@@ -23173,10 +23205,10 @@ function buildCgAcquisEncarts(c, anneeAcq){
     // contrat 46 ; une année clôturée PAR la rupture sur un contrat 52 n'était couverte nulle part.
     const solde52Cg=calcSoldeConges52(c,getDateFinContrat(c)||new Date());
     const detCg52=(solde52Cg.detailAnnees||[]).find(x=>x.anneeRef===anneeAcq);
-    if(detCg52&&(detCg52.maintienNet>0||detCg52.dixiemeNet>0)){
+    if(detCg52&&!detCg52.regulAnnee&&(detCg52.maintienNet>0||detCg52.dixiemeNet>0)){ // 03/12/2026 : année régularisée → tableau seul
       estimRupture52Cg=true;
       const ls5='display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(0,0,0,0.07);font-size:13px';
-      const vs5='font-weight:600;color:var(--m)';
+      const vs5='font-weight:600;color:var(--m);white-space:nowrap';
       // 19/10/2026 (Sophie) : depuis que la comparaison des deux methodes se fait prise par prise, le
       // montant du n'est plus le plus grand des deux totaux annuels — c'est la somme, prise par prise, du
       // plus favorable des deux. L'encart affichait « montant le plus favorable » puis un reste a verser
@@ -23189,7 +23221,7 @@ function buildCgAcquisEncarts(c, anneeAcq){
         <div style="${ls5}"><span>Méthode du 10e</span><span style="${vs5}">${detCg52.dixiemeNet.toFixed(2)} €</span></div>
         <div style="${ls5}"><span>Montant d&ucirc;, prise par prise</span><span style="${vs5}">${meilleur5.toFixed(2)} €</span></div>
         <div style="${ls5}"><span>Déjà versé par la mensualisation</span><span style="${vs5}">${detCg52.dejaVerseNet.toFixed(2)} €</span></div>
-        <div style="${ls5};border-bottom:none;color:var(--vt)"><span>Reste à verser (${detCg52.joursRestants} j)</span><span style="${vs5};color:var(--vt)">${detCg52.resteNet.toFixed(2)} €</span></div>
+        <div style="${ls5};border-bottom:none;color:var(--vt)"><span>Reste à verser${detCg52.joursRestants>0?' ('+detCg52.joursRestants+' j)':''}</span><span style="${vs5};color:var(--vt)">${detCg52.resteNet.toFixed(2)} €</span></div>
       </div>`;
     }
   } else if(!cg.estTerminee&&c.rupture?.confirmee&&((getVersionActive(c,getDateFinContrat(c)||new Date())||{}).tc||c.tc)!=='52'){ // 13/09/2026 : contrat en vigueur à la rupture
