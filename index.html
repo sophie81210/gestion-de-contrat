@@ -27750,7 +27750,7 @@ function pastille(type,titre,corps){
 //   supplémentaires (exonérées). Indemnité de rupture exclue (non imposable). Sous le total, le montant que calcule
 //   Pajemploi (heures en plus = salaire net déclaré − heures normales arrondies à l'heure la plus proche × taux net) ;
 // - prestation en nature (repas fournis par les parents) : montant par jour convenu × jours de présence, ou saisie
-//   libre mois par mois ;
+//   libre mois par mois ; choix et montant propres à chaque année (c.impot.annees) ;
 // - abattement : 3 h de SMIC (4 h si la case « enfant malade ou handicapé » du mois est cochée) par journée d'accueil
 //   de 8 h ou plus, au prorata en dessous ; SMIC du jour travaillé ; jours prévus, travaillés, de reprise et
 //   d'absence partielle (heures réelles, sinon prévues pour un jour prévu) ;
@@ -27831,14 +27831,20 @@ function donneesImpotFiche(c,key){
   let ab=0;
   jours.forEach(d=>{ const smic=parseFloat(getParamAt('smic',d.date).valeur)||0; ab+=coefH*smic*Math.min(d.h,8)/8; });
   const abattement=arrondi2Impot(ab);
+  // 05/12/2026 : choix et montant par jour propres à chaque année de paiement (demandé par Sophie le 05/12/2026).
+  const regA=reglagePrestImpot(c,(fiche.datePaiement||'').slice(0,4));
   let prestation=0;
-  if(imp.prestMode==='libre') prestation=parseFloat((imp.prestLibre||{})[key])||0;
-  else prestation=arrondi2Impot((parseFloat(imp.prestJour)||0)*jours.length);
+  if(regA.prestMode==='libre') prestation=parseFloat((imp.prestLibre||{})[key])||0;
+  else prestation=arrondi2Impot((parseFloat(regA.prestJour)||0)*jours.length);
   return {key,imposable,imposablePj,prestation:arrondi2Impot(prestation),abattement,nbJours:jours.length,indemRepas,maj4h:coefH===4};
+}
+function reglagePrestImpot(c,annee){
+  const imp=c.impot||{};
+  const rA=(imp.annees&&imp.annees[annee])||{};
+  return {prestMode:rA.prestMode||'jour', prestJour:rA.prestJour};
 }
 function renderImpot(c,cont){
   const imp=c.impot||{};
-  const modeLibre=imp.prestMode==='libre';
   const cles=Object.keys(c.fiches||{}).filter(k=>c.fiches[k]&&c.fiches[k].valide).sort();
   const sansDate=cles.filter(k=>!c.fiches[k].datePaiement);
   const parAnnee={};
@@ -27849,24 +27855,16 @@ function renderImpot(c,cont){
     html+=`<div class="card" style="margin-bottom:12px;border-left:3px solid var(--al)">
       <div style="font-size:13px;font-weight:700;color:var(--al);margin-bottom:6px">⚠ Feuilles validées sans date de paiement</div>
       <div style="font-size:12px;color:var(--tx2);margin-bottom:8px">Elles ne sont pas comptées ci-dessous. La date se saisit tout en bas de chaque feuille de présence.</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">${sansDate.map(k=>`<button class="btn bs bsm" onclick="ouvrirFiche(${c.id},'${k}')">${labelMois(k)}</button>`).join('')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${sansDate.map(k=>`<button class="btn bs bsm" onclick="ouvrirFicheDepuisImpot(${c.id},'${k}')">${labelMois(k)}</button>`).join('')}</div>
     </div>`;
   }
-  html+=`<div class="card" style="margin-bottom:12px">
-    <div class="ctitle">Prestation en nature (repas fournis par les parents)</div>
-    <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
-      <label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><input type="radio" name="impot-prest-${c.id}" ${modeLibre?'':'checked'} onchange="majImpotParam(${c.id},'prestMode','jour')">
-        Montant par jour convenu avec l'employeur :
-        <input class="fi" type="text" inputmode="decimal" value="${imp.prestJour??''}" placeholder="€" onchange="majImpotParam(${c.id},'prestJour',this.value)" style="width:70px" ${modeLibre?'disabled':''}> €</label>
-      <label style="display:flex;align-items:center;gap:8px"><input type="radio" name="impot-prest-${c.id}" ${modeLibre?'checked':''} onchange="majImpotParam(${c.id},'prestMode','libre')"> Saisie libre, mois par mois</label>
-    </div>
-  </div>`;
   const annees=Object.keys(parAnnee).sort().reverse();
   if(!annees.length&&!sansDate.length) html+=`<div class="card"><div style="text-align:center;padding:24px;color:var(--tx2);font-size:13px">Aucune feuille validée pour l'instant.</div></div>`;
   if(annees.length) html+=`<div style="font-size:12px;color:var(--tx2);margin:0 2px 10px;line-height:1.5">Cochez la case des mois d'accueil d'un enfant malade ou en situation de handicap : l'abattement passe de 3 h à 4 h de SMIC par jour.</div>`;
   const anneeCourante=new Date().getFullYear();
   const prefixe='impot-'+c.id;
   annees.forEach((a,idx)=>{
+    const regA=reglagePrestImpot(c,a), modeLibre=regA.prestMode==='libre';
     const lignesD=parAnnee[a].sort((k1,k2)=>(c.fiches[k1].datePaiement+k1).localeCompare(c.fiches[k2].datePaiement+k2)).map(k=>donneesImpotFiche(c,k));
     const tot=ch=>arrondi2Impot(lignesD.reduce((t,l)=>t+l[ch],0));
     const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement');
@@ -27881,17 +27879,30 @@ function renderImpot(c,cont){
         <td style="${td}">${l.abattement.toFixed(2)} €</td>
         <td style="${td}"><input type="checkbox" ${l.maj4h?'checked':''} onchange="majImpot4h(${c.id},'${l.key}',this.checked)"></td>
       </tr>`).join('');
+    const cartePrest=`<div style="background:var(--mp);border-radius:var(--rs);padding:8px 10px;margin-bottom:10px">
+      <div style="font-size:12px;font-weight:700;color:var(--m);margin-bottom:6px">Prestation en nature (repas fournis par les parents)</div>
+      <div style="display:flex;flex-direction:column;gap:6px;font-size:12px">
+        <label style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><input type="radio" name="impot-prest-${c.id}-${a}" ${modeLibre?'':'checked'} onchange="majImpotParam(${c.id},'${a}','prestMode','jour')">
+          Montant par jour convenu avec l'employeur :
+          <input class="fi" type="text" inputmode="decimal" value="${regA.prestJour??''}" placeholder="€" onchange="majImpotParam(${c.id},'${a}','prestJour',this.value)" style="width:64px;font-size:12px;padding:4px" ${modeLibre?'disabled':''}> €</label>
+        <label style="display:flex;align-items:center;gap:6px"><input type="radio" name="impot-prest-${c.id}-${a}" ${modeLibre?'checked':''} onchange="majImpotParam(${c.id},'${a}','prestMode','libre')"> Saisie libre, mois par mois</label>
+      </div>
+    </div>`;
     const finie=parseInt(a)<anneeCourante;
     const alerteRepas=finie&&lignesD.every(l=>l.indemRepas===0)&&totPrest===0
-      ?`<div style="font-size:12px;color:var(--al);margin-top:8px;line-height:1.5">⚠ Aucun repas n'a été payé par l'employeur cette année et la prestation en nature est vide : si les parents fournissent les repas, indiquez-la ci-dessus.</div>`:'';
+      ?`<div style="font-size:12px;color:var(--al);margin-top:8px;line-height:1.5">⚠ Aucun repas n'a été payé par l'employeur cette année et la prestation en nature est vide : si les parents fournissent les repas, indiquez-la en haut de la tuile.</div>`:'';
     const ligneT=(lib,val,gras)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 2px;font-size:13px;${gras?'font-weight:700;color:var(--m)':''}"><span>${lib}</span><span style="white-space:nowrap">${val}</span></div>`;
-    const ouverte=idx===0;
+    // 05/12/2026 : la tuile ouverte reste ouverte quand l'onglet se redessine (case 4 h, prestation) ; à la
+    // première ouverture, l'année la plus récente.
+    const tuileMem=(S._impotTuileOuverte||{})[c.id];
+    const ouverte=tuileMem!==undefined?tuileMem===a:idx===0;
     const idT=prefixe+'-'+a;
     html+=`<div class="card" style="margin-bottom:10px">
-      <div class="ctitle" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleTuileRegul('${idT}','${prefixe}')">
+      <div class="ctitle" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleTuileImpot(${c.id},'${a}','${idT}','${prefixe}')">
         <span><span id="${idT}-arrow" style="display:inline-block;width:14px">${ouverte?'⌄':'›'}</span> Revenus ${a}</span>
       </div>
       <div id="${idT}" style="display:${ouverte?'block':'none'}">
+        ${cartePrest}
         <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
           <thead><tr style="background:var(--mp)">
             <th style="padding:6px 3px;text-align:left;font-size:11px">Date de paiement</th>
@@ -27916,12 +27927,26 @@ function renderImpot(c,cont){
   });
   cont.innerHTML=html;
 }
-function majImpotParam(contratId,champ,val){
+function toggleTuileImpot(contratId,annee,idT,prefixe){
+  toggleTuileRegul(idT,prefixe);
+  const el=document.getElementById(idT);
+  if(!S._impotTuileOuverte) S._impotTuileOuverte={};
+  S._impotTuileOuverte[contratId]=(el&&el.style.display!=='none')?annee:null;
+}
+// 05/12/2026 : bouton du rappel des feuilles sans date — ouvre la feuille avec l'onglet « Présence » en surbrillance.
+function ouvrirFicheDepuisImpot(contratId,key){
+  S.detTab='presence';
+  document.querySelectorAll('.det-tab').forEach(b=>b.classList.toggle('on',(b.getAttribute('onclick')||'').indexOf("'presence'")!==-1));
+  ouvrirFiche(contratId,key);
+}
+function majImpotParam(contratId,annee,champ,val){
   const c=S.contrats.find(x=>x.id==contratId);
   if(!c||estLectureSeuleEmployeur()) return;
   if(!c.impot) c.impot={};
-  if(champ==='prestJour'){ const v=parseFloat(String(val).replace(',','.')); if(isNaN(v)||v<0) delete c.impot.prestJour; else c.impot.prestJour=v; }
-  else c.impot[champ]=val;
+  if(!c.impot.annees) c.impot.annees={};
+  const rA=c.impot.annees[annee]||(c.impot.annees[annee]={});
+  if(champ==='prestJour'){ const v=parseFloat(String(val).replace(',','.')); if(isNaN(v)||v<0) delete rA.prestJour; else rA.prestJour=v; }
+  else rA[champ]=val;
   enregistrerContrats([c.id]);
   renderImpot(c,document.getElementById('det-content'));
 }
