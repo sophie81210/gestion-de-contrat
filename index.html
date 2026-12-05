@@ -166,6 +166,12 @@ window.fbSaveParamsPartages = async(data)=>{
       indemEntretien:data.indemEntretien||[],
       updatedAt:new Date().toISOString()
     });
+    // 05/12/2026 : le SMIC (onglet Impôt) s'écrit à part, par fusion, pour qu'un refus éventuel ne bloque jamais
+    // l'écriture des coefficients et de l'indemnité d'entretien ci-dessus.
+    if(data.smic){
+      try{ await setDoc(doc(db,'partage','params'),{smic:data.smic},{merge:true}); }
+      catch(eS){ return{ok:true,smicOk:false,errSmic:eS.message}; }
+    }
     return{ok:true};
   }catch(e){return{ok:false,err:e.message};}
 };
@@ -740,6 +746,11 @@ input[type=time].fi{width:auto;min-width:92px}
       <table id="tbl-indem" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
       <button class="btn bp" onclick="addParamRow('indem')" style="margin-top:4px">+ Ajouter</button>
     </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="ctitle">SMIC horaire brut</div>
+      <table id="tbl-smic" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
+      <button class="btn bp" onclick="addParamRow('smic')" style="margin-top:4px">+ Ajouter</button>
+    </div>
     <button class="btn" style="background:#2d6a4f;color:#fff;width:100%;padding:12px" onclick="saveParams()">Enregistrer les paramètres</button>
     <div class="card" style="margin-top:14px">
       <div class="ctitle">Contrôle des données figées</div>
@@ -791,6 +802,23 @@ const PARAMS_DEFAUT={
     {debut:'2024-11-01',parJour:2.65,parHeure:0.4220},
     {debut:'2026-01-01',parJour:2.65,parHeure:0.4250},
   ],
+  // 05/12/2026 : SMIC horaire brut, pour l'abattement de l'onglet Impôt (3 ou 4 h de SMIC par journée d'accueil,
+  // SMIC en vigueur le jour travaillé). Montants de 2026 confirmés par Sophie le 05/12/2026.
+  smic:[
+    {debut:'2020-01-01',valeur:10.15},
+    {debut:'2021-01-01',valeur:10.25},
+    {debut:'2021-10-01',valeur:10.48},
+    {debut:'2022-01-01',valeur:10.57},
+    {debut:'2022-05-01',valeur:10.85},
+    {debut:'2022-08-01',valeur:11.07},
+    {debut:'2023-01-01',valeur:11.27},
+    {debut:'2023-05-01',valeur:11.52},
+    {debut:'2024-01-01',valeur:11.65},
+    {debut:'2024-11-01',valeur:11.88},
+    {debut:'2026-01-01',valeur:12.02},
+    {debut:'2026-06-01',valeur:12.31},
+    {debut:'2026-12-01',valeur:12.51},
+  ],
 };
 
 function renderParams(){
@@ -823,6 +851,16 @@ function renderParams(){
       <td><input class="fi" type="text" inputmode="decimal" value="${p.parHeure??''}" placeholder="ex : 0.425" oninput="S.params.indemEntretien[${i}].parHeure=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
       <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('indem',${i})">✕</button></td>
     </tr>`).join('');
+  // 05/12/2026 : SMIC horaire brut (abattement de l'onglet Impôt). Paramètres enregistrés avant cette date : liste par défaut.
+  if(!S.params.smic) S.params.smic=JSON.parse(JSON.stringify(PARAMS_DEFAUT.smic));
+  const ts=document.getElementById('tbl-smic');
+  if(ts) ts.innerHTML=
+    '<tr style="font-size:12px;color:var(--tx2)"><th style="text-align:left;padding:4px">Date début</th><th style="padding:4px">SMIC horaire</th><th></th></tr>'+
+    S.params.smic.map((p,i)=>`<tr>
+      <td><input class="fi" type="date" value="${p.debut}" oninput="S.params.smic[${i}].debut=this.value" style="width:130px"></td>
+      <td><input class="fi" type="text" inputmode="decimal" value="${p.valeur??''}" placeholder="ex : 12.02" oninput="S.params.smic[${i}].valeur=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
+      <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('smic',${i})">✕</button></td>
+    </tr>`).join('');
 }
 
 function addParamRow(type){
@@ -830,6 +868,7 @@ function addParamRow(type){
   // 23/09/2026 (Sophie) : ligne ajoutée VIDE — elle arrivait préremplie (date du jour, taux par défaut), au risque de
   // passer inaperçue et de changer des taux sans le vouloir.
   if(type==='coeff') S.params.coefficients.push({debut:'',valeur:null});
+  else if(type==='smic'){ if(!S.params.smic) S.params.smic=JSON.parse(JSON.stringify(PARAMS_DEFAUT.smic)); S.params.smic.push({debut:'',valeur:null}); }
   else S.params.indemEntretien.push({debut:'',parJour:null,parHeure:null});
   renderParams();
 }
@@ -838,11 +877,12 @@ function addParamRow(type){
 // dans une fenêtre au milieu de la page, avec la ligne concernée rappelée.
 function delParamRow(type,idx){
   if(!S.params) return;
-  const p=type==='coeff'?S.params.coefficients[idx]:S.params.indemEntretien[idx];
+  const p=type==='coeff'?S.params.coefficients[idx]:type==='smic'?(S.params.smic||[])[idx]:S.params.indemEntretien[idx];
   if(!p) return;
   const dateTxt=p.debut?dateISOversTexte(p.debut):'sans date';
   const detail=type==='coeff'
     ?'Coefficient du '+dateTxt+' : '+p.valeur
+    :type==='smic'?'SMIC horaire du '+dateTxt+' : '+p.valeur+' €'
     :'Indemnité d’entretien du '+dateTxt+' : '+p.parJour+' € par jour, '+p.parHeure+' € par heure';
   const m=document.createElement('div'); m.className='modal-wrap';
   m.innerHTML=`<div class="modal"><h3>Supprimer cette ligne ?</h3><p style="font-size:13px">${detail}</p>
@@ -854,6 +894,7 @@ function delParamRow(type,idx){
 function delParamRowConfirme(type,idx){
   if(!S.params) return;
   if(type==='coeff') S.params.coefficients.splice(idx,1);
+  else if(type==='smic') (S.params.smic||[]).splice(idx,1);
   else S.params.indemEntretien.splice(idx,1);
   renderParams();
 }
@@ -872,6 +913,10 @@ function saveParams(){
       const an=parseInt((p.debut||'').split('-')[0]);
       if(!p.debut||!(an>=2000&&an<=2100)||!(p.parJour>0)||!(p.parHeure>0)) incompletes.push('indemnité d’entretien, ligne '+(i+1));
     });
+    (S.params.smic||[]).forEach((p,i)=>{
+      const an=parseInt((p.debut||'').split('-')[0]);
+      if(!p.debut||!(an>=2000&&an<=2100)||!(p.valeur>0)) incompletes.push('SMIC, ligne '+(i+1));
+    });
     if(incompletes.length){
       alerte('Ligne incomplète : '+incompletes.join(', ')+'.<br><br>Complétez la date et les montants, ou supprimez la ligne avec la croix.');
       return;
@@ -879,6 +924,7 @@ function saveParams(){
   }
   S.params.coefficients.sort((a,b)=>a.debut.localeCompare(b.debut));
   S.params.indemEntretien.sort((a,b)=>a.debut.localeCompare(b.debut));
+  if(S.params.smic) S.params.smic.sort((a,b)=>a.debut.localeCompare(b.debut));
   localStorage.setItem('cam_params',JSON.stringify(S.params));
   if(window.FB_USER&&window.fbSaveData){
     window.fbSaveData(window.FB_USER.uid,{contrats:[],params:S.params,congesAM:S.congesAM||{}})
@@ -888,7 +934,8 @@ function saveParams(){
   // en plus (jamais à la place) vers le document partagé, pour que les autres comptes voient ce
   // que l'admin vient d'enregistrer.
   if(window.fbSaveParamsPartages){
-    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien})
+    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien,smic:S.params.smic})
+      .then(r=>{ if(r&&r.smicOk===false) alerte('Le SMIC n’a pas pu être partagé avec les autres comptes ('+(r.errSmic||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.'); })
       .catch(e=>console.error('Save params partagés:',e));
   }
   toast('✓ Paramètres enregistrés');
@@ -928,8 +975,8 @@ function parseDateLoc(str){
   const [py,pm,pd]=str.split('-').map(Number);
   return new Date(py,pm-1,pd);
 }
-const DET_TABS=['contrat','planning','presence','regularisation','rupture','conges'];
-const DET_LABELS={contrat:'Contrat',planning:'Planning',presence:'Présence',regularisation:'Régularisation',rupture:'Rupture',conges:'Congés'};
+const DET_TABS=['contrat','planning','presence','regularisation','rupture','conges','impot']; // 05/12/2026 : « Impôt », caché à l'employeur
+const DET_LABELS={contrat:'Contrat',planning:'Planning',presence:'Présence',regularisation:'Régularisation',rupture:'Rupture',conges:'Congés',impot:'Impôt'};
 
 const S={
   contrats:JSON.parse(localStorage.getItem('cam_c')||'[]'),
@@ -1517,6 +1564,7 @@ else S.params=JSON.parse(localStorage.getItem('cam_params')||'null')||JSON.parse
            if(!S.params) S.params={};
            if(rp.data.coefficients) S.params.coefficients=rp.data.coefficients;
            if(rp.data.indemEntretien) S.params.indemEntretien=rp.data.indemEntretien;
+           if(rp.data.smic) S.params.smic=rp.data.smic; // 05/12/2026 : SMIC (onglet Impôt)
          }
        }catch(e){ S._diagPartage='EXCEPTION: '+e.message; } // TEMPORAIRE, diagnostic
      } else { S._diagPartage='fonction absente'; }
@@ -2429,7 +2477,7 @@ function renderDet(id){
   // Régularisation n'apparaissait jamais, alors que le calcul à l'intérieur, lui, sait très bien la
   // reconnaître sur un avenant (même expression, écrite plus bas dans calcRegulOnglet).
   const aClauseRegul52Onglet=(c.tc==='52'&&c.clauseRegul52)||(c.avenants||[]).some(av=>av.signe&&av.clauseRegul52&&av.dateAvenant);
-  const tabsHtml=DET_TABS.filter(t=>!(t==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet)))).map(t=>`<button class="det-tab ${t===S.detTab?'on':''}" onclick="switchDetTab('${t}',${id})">${DET_LABELS[t]}</button>`).join('');
+  const tabsHtml=DET_TABS.filter(t=>!(t==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet)))&&!(t==='impot'&&estLectureSeuleEmployeur())).map(t=>`<button class="det-tab ${t===S.detTab?'on':''}" onclick="switchDetTab('${t}',${id})">${DET_LABELS[t]}</button>`).join('');
   pg.innerHTML=`<div class="det-tabs">${tabsHtml}</div><div id="det-content"></div>`;
   // Si onglet régularisation non disponible (contrat jamais passé par le 46, occ), basculer
   if(S.detTab==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet))) S.detTab='presence';
@@ -4299,6 +4347,14 @@ function renderDetTab(id,tab){
     }catch(e){
       cont.innerHTML=`<div class="card"><div style="color:red;padding:20px">Erreur onglet rupture : ${e.message}<br><br><span style="font-size:11px;color:var(--tx2)">${(e.stack||'').replace(/\n/g,'<br>')}</span></div></div>`;
       console.error('Tab rupture err:',e);
+    }
+  }
+  else if(tab==='impot'){
+    // 05/12/2026 : onglet Impôt, jamais affiché à l'employeur (demandé par Sophie le 05/12/2026).
+    if(estLectureSeuleEmployeur()){ cont.innerHTML=''; }
+    else{
+      try{ renderImpot(c,cont); }
+      catch(e){ cont.innerHTML=`<div class="card"><div style="color:red;padding:20px">Erreur onglet Impôt : ${e.message}</div></div>`; console.error('Tab impot err:',e); }
     }
   }
   else if(tab==='conges'){
@@ -6338,6 +6394,21 @@ function ouvrirFiche(contratId,key){
         }catch(eF){ console.error('Solde de tout compte projeté',eF); soldeProjF=null; }
       }
       return buildSoldeToutCompteHtml(c, avenantDuMois?recap2:recap, soldeProjF||soldeAffich, fiche.valide||!!soldeProjF);
+    })()}
+    ${(()=>{
+      // 05/12/2026 : date de paiement du bulletin de salaire, tout en bas de la feuille, indépendante de la validation
+      // (modifiable même feuille validée). Range la feuille dans l'année civile du paiement, dans l'onglet Impôt.
+      // Visible par l'employeur, en lecture seule : demandé par Sophie le 05/12/2026 (une déclaration tardive retarde
+      // le salaire).
+      const dP=fiche.datePaiement||'';
+      if(estLectureSeuleEmployeur()) return `<div class="card" style="margin-top:10px">
+      <div class="ctitle">Date de paiement indiquée sur le bulletin de salaire</div>
+      <div style="font-size:13px;${dP?'':'color:var(--tx3);font-style:italic'}">${dP?dateISOversTexte(dP):'Non renseignée'}</div>
+    </div>`;
+      return `<div class="card" style="margin-top:10px">
+      <div class="ctitle">Date de paiement indiquée sur le bulletin de salaire</div>
+      <input class="fi" type="date" id="date-paiement-${contratId}-${key}" value="${dP}" onchange="majDatePaiement(${contratId},'${key}',this.value)" style="width:170px">
+    </div>`;
     })()}`;
   memoriserEcran({t:'fiche',id:contratId,key:key});
   // 28/09/2026 (Sophie) : rappel des jours de fractionnement à l'ouverture de la feuille de NOVEMBRE — la
@@ -10068,7 +10139,9 @@ function buildRecapHtml(recap, solde, regul52, c, masquerBase){
 
 // Encart "Déclaration Pajemploi" — mois simple, sans avenant (pour les mois avec avenant, cette même
 // structure est reproduite par buildRecapCumul, qui a son propre encart "Cumul / Déclaration Pajemploi")
-function buildRecapPajemploi(recap,c,regulExterne){
+// 05/12/2026 : sortie (facultatif) reçoit les valeurs déclarées (salaire net, heures normales, taux, heures en plus),
+// lues par l'onglet Impôt pour refaire le calcul du net imposable de Pajemploi. Affichage inchangé.
+function buildRecapPajemploi(recap,c,regulExterne,sortie){
   const ligneG=(label,val,gras,color,noBorder)=>'<tr style="'+(noBorder?'':'border-bottom:1px solid var(--mb)')+'"><td style="padding:7px 4px;color:var(--tx2);'+(gras?'font-weight:700':'')+'">'+(label||'')+'</td><td style="padding:7px 4px;font-weight:'+(gras?'700':'600')+';text-align:right;'+(color?'color:'+color:'')+'">'+(val||'')+'</td></tr>';
   let html='';
   const _hasRegul52=estPassageRegulSoldeRecap(recap)&&recap.periodeAv!=='apres'&&c&&c._regulDiffEuros>0;
@@ -10126,6 +10199,7 @@ function buildRecapPajemploi(recap,c,regulExterne){
   if(_hCongesSupDecl>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+_hCongesSupDecl.toFixed(2)+' h de congés payés</td></tr>';
   const _regul52Diff=recap.regul52Fiche?parseFloat(recap.regul52Fiche.diff||0):0;
   html+=ligneG('Salaire net', (parseFloat(recap.salaireNet||0)+parseFloat(recap.indemCongeMois||0)+_diffEuros+_regul52Diff).toFixed(2)+' €', true, 'var(--m)', _hasRegul&&_diffEuros>0);
+  if(sortie){ sortie.salaireNet=parseFloat((parseFloat(recap.salaireNet||0)+parseFloat(recap.indemCongeMois||0)+_diffEuros+_regul52Diff).toFixed(2)); sortie.hNorm=_hNormDecl; sortie.txNet=parseFloat(recap.txNet||0); sortie.hEnPlus=_hCompDecl+_hSupDecl; }
   if(_hasRegul&&_diffEuros>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+_diffEuros.toFixed(2)+' € de régularisation de salaire</td></tr>';
   if(parseFloat(recap.indemCgOcc||0)>0) html+=ligneG('Indemnité congés contrat occasionnel', recap.indemCgOcc.toFixed(2)+' € (10%)', true, 'var(--m)');
   if(parseFloat(recap.indemEntretienTotal)>0) html+=ligneG('Indemnité d\'entretien', recap.indemEntretienTotal+' €', true);
@@ -10165,7 +10239,7 @@ function neutraliserBaseRecapSansPartieAvant(r){
    .forEach(k=>{ if(k in n) n[k]=(typeof n[k]==='string')?'0.00':0; });
   return n;
 }
-function buildRecapCumul(r1,r2,solde,c){
+function buildRecapCumul(r1,r2,solde,c,sortie){ // 05/12/2026 : sortie, voir buildRecapPajemploi
   const ligneG=(label,val,gras,color)=>'<tr style="border-bottom:1px solid var(--mb)"><td style="padding:7px 4px;color:var(--tx2);'+(gras?'font-weight:700':'')+'">'+(label||'')+'</td><td style="padding:7px 4px;font-weight:'+(gras?'700':'600')+';text-align:right;'+(color?'color:'+color:'')+'">'+(val||'')+'</td></tr>';
   // Régularisation (depuis r1 = partie avant avenant)
   const _cumulHasRegul=estPassageRegulSoldeRecap(r1)&&r1.periodeAv!=='apres'&&c&&c._regulDiffEuros>0;
@@ -10242,6 +10316,7 @@ function buildRecapCumul(r1,r2,solde,c){
   if(hSup>0) html+=ligneG('Heures supplémentaires', hSup.toFixed(2)+' h', true);
   if(hCongesSupC>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+hCongesSupC.toFixed(2)+' h de congés payés</td></tr>';
   html+=ligneG('Salaire net', salaireNet.toFixed(2)+' €', true, 'var(--m)');
+  if(sortie){ sortie.salaireNet=parseFloat(salaireNet.toFixed(2)); sortie.hNorm=hNormales; sortie.txNet=parseFloat(parseFloat(r1.txNet||r2.txNet||0).toFixed(2)); sortie.hEnPlus=hComp+hSup; }
   if(r1.regul52Fiche) html+=ligneG('Régularisation congés '+r1.regul52Fiche.anneeRef+'/'+(r1.regul52Fiche.anneeRef+1)+(r1.regul52Fiche.motif==='garantie46'?pastilleAide('conge-avenant'):' (10ème)'), parseFloat(r1.regul52Fiche.diff||0).toFixed(2)+' € net', true, 'var(--m)');
   if(r2.regul52Fiche) html+=ligneG('Régularisation congés '+r2.regul52Fiche.anneeRef+'/'+(r2.regul52Fiche.anneeRef+1)+(r2.regul52Fiche.motif==='garantie46'?pastilleAide('conge-avenant'):' (10ème)'), parseFloat(r2.regul52Fiche.diff||0).toFixed(2)+' € net', true, 'var(--m)');
   const indemOccC=parseFloat(r1.indemCgOcc||0)+parseFloat(r2.indemCgOcc||0);
@@ -11298,6 +11373,24 @@ function majMemo(contratId,key,val){
   const c=S.contrats.find(x=>x.id==contratId);
   if(!c||!c.fiches||!c.fiches[key]||c.fiches[key].valide||estLectureSeuleEmployeur()) return;
   c.fiches[key].memo=val;
+  localStorage.setItem('cam_c',JSON.stringify(getContratsCompresses()));
+  S.ficheModifiee=true;
+  _contratsModifies.add(c.id);
+  const bandeau=document.getElementById('bandeau-non-enregistre');
+  if(bandeau) bandeau.style.display='block';
+  const btnEnreg=document.getElementById('btn-enreg-fiche-'+contratId+'-'+key);
+  if(btnEnreg) btnEnreg.textContent='💾 Enregistrer';
+}
+// 05/12/2026 : date de paiement du bulletin (voir le cadre en bas de la feuille). Feuille validée : enregistrée tout
+// de suite (elle n'a plus de bouton Enregistrer). Feuille non validée : enregistrée avec la feuille, comme le mémo.
+function majDatePaiement(contratId,key,val){
+  const c=S.contrats.find(x=>x.id==contratId);
+  if(!c||!c.fiches||!c.fiches[key]||estLectureSeuleEmployeur()) return;
+  const f=c.fiches[key];
+  const an=parseInt((val||'').slice(0,4));
+  if(val&&!(an>=2000&&an<=2100)) return; // saisie en cours au clavier
+  if(val) f.datePaiement=val; else delete f.datePaiement;
+  if(f.valide){ enregistrerContrats([c.id]); toast('Date de paiement enregistrée ✓'); return; }
   localStorage.setItem('cam_c',JSON.stringify(getContratsCompresses()));
   S.ficheModifiee=true;
   _contratsModifies.add(c.id);
@@ -19492,7 +19585,8 @@ function validerModifAgenda(cid,agid){
       const annee=parseInt(key.split('-')[0]);
       const mois=parseInt(key.split('-')[1])-1;
       // 03/12/2026 : le mémo de la feuille survit à sa recréation (il ne dépend pas de l'agenda).
-      if(!semainesChangees){ const memoGarde=fiche.memo; c.fiches[key]=creerFiche(c,annee,mois); if(memoGarde!==undefined) c.fiches[key].memo=memoGarde; return; }
+      // 05/12/2026 : la date de paiement aussi.
+      if(!semainesChangees){ const memoGarde=fiche.memo, datePGarde=fiche.datePaiement; c.fiches[key]=creerFiche(c,annee,mois); if(memoGarde!==undefined) c.fiches[key].memo=memoGarde; if(datePGarde) c.fiches[key].datePaiement=datePGarde; return; }
       const joursTouches=(fiche.jours||[]).filter(j=>j.date&&semainesChangees.has(getKeyAgenda(getSemISO(j.date),getSemAnnee(j.date))));
       if(!joursTouches.length) return;
       const neuve=creerFiche(c,annee,mois);
@@ -27645,6 +27739,214 @@ function pastille(type,titre,corps){
   // deviennent typographiques (’) et les guillemets sont protégés.
   const prot=t=>String(t).replace(/&#39;|'/g,'’').replace(/"/g,'&quot;');
   return `<span class="pastille" onclick="ouvrirPastille('${prot(titre)}','${prot(corps)}')" title="${prot(titre)}">${label}</span>`;
+}
+
+// ── IMPÔT (onglet de la fiche contrat) ──────────────────────────────────────────────────────────────────────────
+// 05/12/2026 : règles décidées par Sophie le 05/12/2026 (régime des assistantes maternelles, brochure DGFiP) :
+// - une tuile par année civile de PAIEMENT (date de paiement du bulletin, saisie en bas de la feuille) ; seules les
+//   feuilles validées qui ont une date comptent, les autres sont rappelées en haut de l'onglet ;
+// - montant imposable = montants de l'App : salaire net + CSG/CRDS non déductibles (2,9 % de 98,25 % du brut, heures
+//   en plus comprises) + indemnités d'entretien, de repas et kilométriques − net des heures complémentaires et
+//   supplémentaires (exonérées). Indemnité de rupture exclue (non imposable). Sous le total, le montant que calcule
+//   Pajemploi (heures en plus = salaire net déclaré − heures normales arrondies à l'heure la plus proche × taux net) ;
+// - prestation en nature (repas fournis par les parents) : montant par jour convenu × jours de présence, ou saisie
+//   libre mois par mois ;
+// - abattement : 3 h de SMIC (4 h si la case « enfant malade ou handicapé » du mois est cochée) par journée d'accueil
+//   de 8 h ou plus, au prorata en dessous ; SMIC du jour travaillé ; jours prévus, travaillés, de reprise et
+//   d'absence partielle (heures réelles, sinon prévues pour un jour prévu) ;
+// - montant à déclarer = imposable + prestation − abattement ; il peut être négatif pour un contrat (seul le total de
+//   tous les contrats ne descend pas sous zéro).
+// Rien n'est écrit sur les feuilles : l'onglet lit leurs montants (copies figées des feuilles validées).
+const IMPOT_STATUTS_ACCUEIL=['prevu','travaille','reprise','abs-partielle'];
+function arrondi2Impot(x){ return Math.round((x+Number.EPSILON)*100)/100; }
+function joursAccueilImpot(c,fiche){
+  const dFin=getDateFinContrat(c), finStr=dFin?dateToStr(dFin):null;
+  const res=[];
+  (fiche.jours||[]).forEach(j=>{
+    if(!j||!j.date) return;
+    if(finStr&&j.date>finStr) return;
+    if(c.dateDeb&&j.date<c.dateDeb) return;
+    const st=j.statut||getStatutPrevu(c,j);
+    if(!IMPOT_STATUTS_ACCUEIL.includes(st)) return;
+    let deb=j.heureDebReel, fin=j.heureFinReel;
+    if(!(deb&&fin)&&st==='prevu'){
+      if(j.heureDebPrev&&j.heureFinPrev){ deb=j.heureDebPrev; fin=j.heureFinPrev; }
+      else{ const p=getHeuresPrevues(c,parseDateLoc(j.date)); if(p&&p.debut&&p.fin){ deb=p.debut; fin=p.fin; } }
+    }
+    if(!(deb&&fin)) return;
+    const h=(toMins(fin)-toMins(deb))/60;
+    if(h>0) res.push({date:j.date,h});
+  });
+  return res;
+}
+function donneesImpotFiche(c,key){
+  const fiche=c.fiches[key];
+  const [ay,am]=key.split('-').map(Number);
+  const avenantDuMois=(c.avenants||[]).find(av=>avenantCoupant(av)&&av.dateAvenant.slice(0,7)===key);
+  let r1,r2=null;
+  if(avenantDuMois){
+    const dateDebAv=avenantDuMois.dateAvenant;
+    const debutMoisStr=key+'-01';
+    const finMoisStr=key+'-'+String(new Date(ay,am,0).getDate()).padStart(2,'0');
+    const veille=parseDateLoc(dateDebAv); veille.setDate(veille.getDate()-1);
+    r1=calcRecapFiche(c,fiche,debutMoisStr,dateToStr(veille),debutMoisStr,dateDebAv,'avant',fiche);
+    r2=calcRecapFiche(c,fiche,dateDebAv,finMoisStr,dateDebAv,dateDebAv,'apres',fiche);
+  } else r1=calcRecapFiche(c,fiche);
+  const parts=r2?[r1,r2]:[r1];
+  const sommeP=k=>parts.reduce((t,r)=>t+parseFloat(r[k]||0),0);
+  // Régularisation payée au passage vers un 52 sans clause : même calcul qu'à l'ouverture de la feuille.
+  const regulDiffAvant=c._regulDiffEuros;
+  if(estPassageRegulSoldeRecap(r1)&&r1.periodeAv!=='apres') calcRegulDiffEurosAuto(c,undefined,key);
+  const solde=calcSoldeToutCompte(c,key);
+  const sortie={};
+  if(r2) buildRecapCumul(r1,r2,solde,c,sortie);
+  else buildRecapPajemploi(r1,c,solde?.regul,sortie);
+  c._regulDiffEuros=regulDiffAvant;
+  // Salaire imposable versé ce mois : salaire déclaré, indemnité de congés d'un contrat occasionnel, solde de tout compte
+  // (congés, fractionnement, préavis, régularisation) — jamais l'indemnité de rupture.
+  let sal=parseFloat(sortie.salaireNet||0)+sommeP('indemCgOcc');
+  if(solde){
+    if(r2&&solde.regul&&solde.regul.montantNet>0) sal+=parseFloat(solde.regul.montantNet); // déjà compté par la carte d'un mois ordinaire
+    if(solde.indemConges) sal+=parseFloat(solde.indemConges.montantNet||0);
+    if(solde.fracRupture) sal+=parseFloat(solde.fracRupture.montantNet||0);
+    if(solde.indemPreavis) sal+=(solde.indemPreavis.sens==='remboursement'?-1:1)*parseFloat(solde.indemPreavis.montantNet||0);
+  }
+  sal=arrondi2Impot(sal);
+  const indemRepas=arrondi2Impot(sommeP('indemRepasTotal'));
+  const indem=arrondi2Impot(sommeP('indemEntretienTotal')+indemRepas+sommeP('indemKmTotal'));
+  const coef=parseFloat(r1.coefNetR||getParamAt('coefficients',key+'-01').valeur||0.7811975);
+  const brut=arrondi2Impot(sal/coef);
+  const csgNonDed=arrondi2Impot(arrondi2Impot(brut*0.9825)*0.029);
+  // Net des heures en plus : celui sur lequel porte la réduction de cotisations (11,31 % du brut de ces heures).
+  const exo=sommeP('montantExo');
+  const netHeuresEnPlus=arrondi2Impot(exo/0.1131*coef);
+  const imposable=arrondi2Impot(sal+csgNonDed+indem-netHeuresEnPlus);
+  const hNormPj=Math.round(parseFloat(parseFloat(sortie.hNorm||0).toFixed(2)));
+  const netHeuresEnPlusPj=(sortie.hEnPlus>0)?Math.max(0,arrondi2Impot(parseFloat(sortie.salaireNet||0)-hNormPj*parseFloat(sortie.txNet||0))):0;
+  const imposablePj=arrondi2Impot(sal+csgNonDed+indem-netHeuresEnPlusPj);
+  // Abattement et jours de présence
+  const imp=c.impot||{};
+  const coefH=(imp.maj4h&&imp.maj4h[key])?4:3;
+  const jours=joursAccueilImpot(c,fiche);
+  let ab=0;
+  jours.forEach(d=>{ const smic=parseFloat(getParamAt('smic',d.date).valeur)||0; ab+=coefH*smic*Math.min(d.h,8)/8; });
+  const abattement=arrondi2Impot(ab);
+  let prestation=0;
+  if(imp.prestMode==='libre') prestation=parseFloat((imp.prestLibre||{})[key])||0;
+  else prestation=arrondi2Impot((parseFloat(imp.prestJour)||0)*jours.length);
+  return {key,imposable,imposablePj,prestation:arrondi2Impot(prestation),abattement,nbJours:jours.length,indemRepas,maj4h:coefH===4};
+}
+function renderImpot(c,cont){
+  const imp=c.impot||{};
+  const modeLibre=imp.prestMode==='libre';
+  const cles=Object.keys(c.fiches||{}).filter(k=>c.fiches[k]&&c.fiches[k].valide).sort();
+  const sansDate=cles.filter(k=>!c.fiches[k].datePaiement);
+  const parAnnee={};
+  cles.filter(k=>c.fiches[k].datePaiement).forEach(k=>{ const a=c.fiches[k].datePaiement.slice(0,4); (parAnnee[a]=parAnnee[a]||[]).push(k); });
+  const labelMois=k=>MOIS[parseInt(k.slice(5,7))-1]+' '+k.slice(0,4);
+  let html='';
+  if(sansDate.length){
+    html+=`<div class="card" style="margin-bottom:12px;border-left:3px solid var(--al)">
+      <div style="font-size:13px;font-weight:700;color:var(--al);margin-bottom:6px">⚠ Feuilles validées sans date de paiement</div>
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:8px">Elles ne sont pas comptées ci-dessous. La date se saisit tout en bas de chaque feuille de présence.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${sansDate.map(k=>`<button class="btn bs bsm" onclick="ouvrirFiche(${c.id},'${k}')">${labelMois(k)}</button>`).join('')}</div>
+    </div>`;
+  }
+  html+=`<div class="card" style="margin-bottom:12px">
+    <div class="ctitle">Prestation en nature (repas fournis par les parents)</div>
+    <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+      <label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><input type="radio" name="impot-prest-${c.id}" ${modeLibre?'':'checked'} onchange="majImpotParam(${c.id},'prestMode','jour')">
+        Montant par jour convenu avec l'employeur :
+        <input class="fi" type="text" inputmode="decimal" value="${imp.prestJour??''}" placeholder="€" onchange="majImpotParam(${c.id},'prestJour',this.value)" style="width:70px" ${modeLibre?'disabled':''}> €</label>
+      <label style="display:flex;align-items:center;gap:8px"><input type="radio" name="impot-prest-${c.id}" ${modeLibre?'checked':''} onchange="majImpotParam(${c.id},'prestMode','libre')"> Saisie libre, mois par mois</label>
+    </div>
+  </div>`;
+  const annees=Object.keys(parAnnee).sort().reverse();
+  if(!annees.length&&!sansDate.length) html+=`<div class="card"><div style="text-align:center;padding:24px;color:var(--tx2);font-size:13px">Aucune feuille validée pour l'instant.</div></div>`;
+  if(annees.length) html+=`<div style="font-size:12px;color:var(--tx2);margin:0 2px 10px;line-height:1.5">Cochez la case des mois d'accueil d'un enfant malade ou en situation de handicap : l'abattement passe de 3 h à 4 h de SMIC par jour.</div>`;
+  const anneeCourante=new Date().getFullYear();
+  const prefixe='impot-'+c.id;
+  annees.forEach((a,idx)=>{
+    const lignesD=parAnnee[a].sort((k1,k2)=>(c.fiches[k1].datePaiement+k1).localeCompare(c.fiches[k2].datePaiement+k2)).map(k=>donneesImpotFiche(c,k));
+    const tot=ch=>arrondi2Impot(lignesD.reduce((t,l)=>t+l[ch],0));
+    const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement');
+    const aDeclarer=arrondi2Impot(totImp+totPrest-totAb);
+    const td='padding:6px 3px;font-size:12px;text-align:center';
+    const lignes=lignesD.map(l=>`<tr style="border-bottom:1px solid var(--mb)">
+        <td style="padding:6px 3px;font-size:12px">${dateISOversTexte(c.fiches[l.key].datePaiement)}<div style="font-size:10px;color:var(--tx2)">${labelMois(l.key)}</div></td>
+        <td style="${td}">${l.imposable.toFixed(2)} €</td>
+        <td style="${td}">${modeLibre
+          ?`<input class="fi" type="text" inputmode="decimal" value="${((imp.prestLibre||{})[l.key])??''}" placeholder="€" onchange="majImpotLibre(${c.id},'${l.key}',this.value)" style="width:62px;font-size:12px;padding:4px">`
+          :l.prestation.toFixed(2)+' €'}</td>
+        <td style="${td}">${l.abattement.toFixed(2)} €</td>
+        <td style="${td}"><input type="checkbox" ${l.maj4h?'checked':''} onchange="majImpot4h(${c.id},'${l.key}',this.checked)"></td>
+      </tr>`).join('');
+    const finie=parseInt(a)<anneeCourante;
+    const alerteRepas=finie&&lignesD.every(l=>l.indemRepas===0)&&totPrest===0
+      ?`<div style="font-size:12px;color:var(--al);margin-top:8px;line-height:1.5">⚠ Aucun repas n'a été payé par l'employeur cette année et la prestation en nature est vide : si les parents fournissent les repas, indiquez-la ci-dessus.</div>`:'';
+    const ligneT=(lib,val,gras)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 2px;font-size:13px;${gras?'font-weight:700;color:var(--m)':''}"><span>${lib}</span><span style="white-space:nowrap">${val}</span></div>`;
+    const ouverte=idx===0;
+    const idT=prefixe+'-'+a;
+    html+=`<div class="card" style="margin-bottom:10px">
+      <div class="ctitle" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleTuileRegul('${idT}','${prefixe}')">
+        <span><span id="${idT}-arrow" style="display:inline-block;width:14px">${ouverte?'⌄':'›'}</span> Revenus ${a}</span>
+      </div>
+      <div id="${idT}" style="display:${ouverte?'block':'none'}">
+        <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+          <thead><tr style="background:var(--mp)">
+            <th style="padding:6px 3px;text-align:left;font-size:11px">Date de paiement</th>
+            <th style="padding:6px 3px;font-size:11px">Montant imposable</th>
+            <th style="padding:6px 3px;font-size:11px">Prestation en nature</th>
+            <th style="padding:6px 3px;font-size:11px">Abattement</th>
+            <th style="padding:6px 3px;font-size:10px;font-weight:600">Enfant malade ou handicapé</th>
+          </tr></thead>
+          <tbody>${lignes}</tbody>
+        </table></div>
+        <div style="margin-top:10px;border-top:2px solid var(--mb);padding-top:6px">
+          ${ligneT('Montant imposable',totImp.toFixed(2)+' €')}
+          <div style="font-size:11px;font-style:italic;color:var(--tx2);padding:0 2px 4px;display:flex;align-items:center;gap:4px">montant calculé par Pajemploi : ${totImpPj.toFixed(2)} €
+            <button onclick="infoImpotPajemploi()" style="background:none;border:1px solid var(--tx3);border-radius:50%;width:16px;height:16px;font-size:10px;line-height:1;padding:0;cursor:pointer;color:var(--tx2)">?</button></div>
+          ${ligneT('Prestation en nature','+ '+totPrest.toFixed(2)+' €')}
+          ${ligneT('Abattement','− '+totAb.toFixed(2)+' €')}
+          ${ligneT('Montant à déclarer',aDeclarer.toFixed(2)+' €',true)}
+        </div>
+        ${alerteRepas}
+      </div>
+    </div>`;
+  });
+  cont.innerHTML=html;
+}
+function majImpotParam(contratId,champ,val){
+  const c=S.contrats.find(x=>x.id==contratId);
+  if(!c||estLectureSeuleEmployeur()) return;
+  if(!c.impot) c.impot={};
+  if(champ==='prestJour'){ const v=parseFloat(String(val).replace(',','.')); if(isNaN(v)||v<0) delete c.impot.prestJour; else c.impot.prestJour=v; }
+  else c.impot[champ]=val;
+  enregistrerContrats([c.id]);
+  renderImpot(c,document.getElementById('det-content'));
+}
+function majImpotLibre(contratId,key,val){
+  const c=S.contrats.find(x=>x.id==contratId);
+  if(!c||estLectureSeuleEmployeur()) return;
+  if(!c.impot) c.impot={};
+  if(!c.impot.prestLibre) c.impot.prestLibre={};
+  const v=parseFloat(String(val).replace(',','.'));
+  if(isNaN(v)||v<0) delete c.impot.prestLibre[key]; else c.impot.prestLibre[key]=v;
+  enregistrerContrats([c.id]);
+  renderImpot(c,document.getElementById('det-content'));
+}
+function majImpot4h(contratId,key,coche){
+  const c=S.contrats.find(x=>x.id==contratId);
+  if(!c||estLectureSeuleEmployeur()) return;
+  if(!c.impot) c.impot={};
+  if(!c.impot.maj4h) c.impot.maj4h={};
+  if(coche) c.impot.maj4h[key]=true; else delete c.impot.maj4h[key];
+  enregistrerContrats([c.id]);
+  renderImpot(c,document.getElementById('det-content'));
+}
+// Texte provisoire, à affiner avec Sophie.
+function infoImpotPajemploi(){
+  alerte('Pajemploi calcule le montant des heures complémentaires et supplémentaires par différence : salaire net déclaré − heures normales déclarées × taux horaire net. Ce montant, exonéré d’impôt, est retiré du salaire imposable.<br><br>Les heures normales étant déclarées en heures entières (arrondies à l’heure la plus proche), le résultat de Pajemploi peut différer de quelques euros de celui de l’App, qui utilise les heures exactes.');
 }
 
 // ── AIDE (fichiers HTML externes, dossier /aide) ─────────────────────────────
