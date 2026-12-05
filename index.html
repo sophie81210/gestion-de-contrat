@@ -2457,6 +2457,76 @@ function switchAideTab(t){
     if(pan) pan.style.display=(x===t)?'':'none';
     if(bt) bt.classList.toggle('on',x===t);
   });
+  if(t==='impots') renderAideImpots();
+}
+// 05/12/2026 : onglet « Impôts » de l'Aide (demandé par Sophie le 05/12/2026) — une tuile par année civile de paiement ;
+// dedans, deux boutons « selon le Code Général des Impôts » / « selon l'Urssaf-Pajemploi », aucun tableau affiché par
+// défaut. Tous les contrats comptent, clôturés et archivés compris (leurs feuilles validées sont conservées). Chiffres
+// de bilanImpotAnnee (ceux des tuiles de l'onglet Impôt du contrat) ; seul le total de tous les contrats est ramené à 0.
+function renderAideImpots(){
+  const cont=document.getElementById('aide-impots');
+  if(!cont) return;
+  const parAn={}, sansDate=[];
+  (S.contrats||[]).forEach(c=>{
+    try{
+      const f=feuillesImpotParAnnee(c);
+      if(f.sansDate.length) sansDate.push((c.nom||'')+' ('+f.sansDate.length+')');
+      Object.keys(f.parAnnee).forEach(a=>{ (parAn[a]=parAn[a]||[]).push({c,B:bilanImpotAnnee(c,f.parAnnee[a])}); });
+    }catch(e){ console.error('Impôts — contrat '+c.id,e); }
+  });
+  const annees=Object.keys(parAn).sort().reverse();
+  let html='';
+  if(sansDate.length) html+=`<div class="card" style="margin-bottom:12px;border-left:3px solid var(--al);font-size:12px;color:var(--tx2);line-height:1.5"><strong style="color:var(--al)">⚠ Feuilles validées sans date de paiement, non comptées :</strong> ${sansDate.join(', ')}. La date se saisit tout en bas de chaque feuille de présence.</div>`;
+  if(!annees.length){ cont.innerHTML=html+`<div class="card"><div style="text-align:center;padding:24px;color:var(--tx2);font-size:13px">Aucune feuille validée avec une date de paiement pour l'instant.</div></div>`; return; }
+  const prefixe='aide-impot';
+  const mem=S._aideImpotTuile, modes=S._aideImpotMode||{};
+  annees.forEach((a,idx)=>{
+    const ouverte=mem!==undefined?mem===a:idx===0;
+    const idT=prefixe+'-'+a, mode=modes[a]||null;
+    const lignes=parAn[a].sort((x,y)=>(x.c.nom||'').localeCompare(y.c.nom||''));
+    let tableau='';
+    if(mode){
+      const pj=mode==='pj';
+      const td='padding:6px 4px;font-size:12px;text-align:right;white-space:nowrap';
+      let tImp=0,tAb=0,tRes=0;
+      const trs=lignes.map(({c,B})=>{
+        const imp=pj?B.totalPjArr:B.totalArr, ab=pj?B.abPjArr:B.abArr, res=pj?B.aDeclarerPj:B.aDeclarer;
+        tImp+=imp; tAb+=ab; tRes+=res;
+        const etat=c.archive?'archivé':(estContratCloture(c)?'clôturé':'');
+        return `<tr style="border-bottom:1px solid var(--mb)"><td style="padding:6px 4px;font-size:12px">${c.nom||''}${etat?`<div style="font-size:10px;color:var(--tx2)">${etat}</div>`:''}</td><td style="${td}">${imp} €</td><td style="${td}">− ${ab} €</td><td style="${td}">${res} €</td></tr>`;
+      }).join('');
+      const tResAff=Math.max(0,tRes);
+      tableau=`<div style="overflow-x:auto;margin-top:12px"><table style="width:100%;border-collapse:collapse">
+        <thead><tr style="background:var(--mp)"><th style="padding:6px 4px;text-align:left;font-size:11px">Contrat</th><th style="padding:6px 4px;font-size:11px;text-align:right">Revenu imposable</th><th style="padding:6px 4px;font-size:11px;text-align:right">Abattement</th><th style="padding:6px 4px;font-size:11px;text-align:right">Reste à déclarer</th></tr></thead>
+        <tbody>${trs}</tbody>
+        <tfoot><tr style="border-top:2px solid var(--mb);font-weight:700;color:var(--m)"><td style="padding:6px 4px;font-size:13px">Total</td><td style="${td};font-size:13px">${tImp} €</td><td style="${td};font-size:13px">− ${tAb} €</td><td style="${td};font-size:13px">${tResAff} €</td></tr></tfoot>
+      </table></div>
+      ${tRes<0?`<div style="font-size:11px;font-style:italic;color:var(--tx2);margin-top:4px">Le total (${tRes} €) est négatif : il est ramené à 0 €.</div>`:''}`;
+    }
+    const bouton=(m,lib)=>`<button class="btn ${mode===m?'bp':'bs'}" style="flex:1" onclick="choisirAideImpotMode('${a}','${m}')">${lib}</button>`;
+    html+=`<div class="card" style="margin-bottom:10px">
+      <div class="ctitle" style="cursor:pointer" onclick="toggleTuileAideImpot('${a}','${idT}','${prefixe}')">
+        <span id="${idT}-arrow" style="display:inline-block;width:14px">${ouverte?'⌄':'›'}</span> Revenus ${a}
+      </div>
+      <div id="${idT}" style="display:${ouverte?'block':'none'}">
+        <div style="text-align:center;font-weight:700;font-size:14px;margin:4px 0 10px">Calcul de l'abattement d'impôt</div>
+        <div style="display:flex;gap:8px">${bouton('cgi','selon le Code Général des Impôts')}${bouton('pj',"selon l'Urssaf-Pajemploi")}</div>
+        ${tableau}
+      </div>
+    </div>`;
+  });
+  cont.innerHTML=html;
+}
+function choisirAideImpotMode(annee,mode){
+  if(!S._aideImpotMode) S._aideImpotMode={};
+  S._aideImpotMode[annee]=S._aideImpotMode[annee]===mode?null:mode;
+  S._aideImpotTuile=annee;
+  renderAideImpots();
+}
+function toggleTuileAideImpot(annee,idT,prefixe){
+  toggleTuileRegul(idT,prefixe);
+  const el=document.getElementById(idT);
+  S._aideImpotTuile=(el&&el.style.display!=='none')?annee:null;
 }
 
 function voirC(id){S.enCours=id;S.detTab='contrat';goTo('det');}
@@ -17470,7 +17540,11 @@ function confSuppr(id){
          <button class="btn bs" style="width:100%" onclick="imprimerPackContrat(${c.id})">📄 Télécharger les documents</button>
        </div>`
     : '';
+  // 05/12/2026 : demandé par Sophie le 05/12/2026 — les feuilles validées servent au calcul de la déclaration d'impôts.
+  const avecValidees=Object.values(c.fiches||{}).some(f=>f&&f.valide);
+  const avertImpot=avecValidees?`<p style="margin-top:10px;font-size:13px;color:var(--al)">⚠ Ses feuilles validées ne pourront plus être utilisées pour le calcul de votre déclaration d'impôts.</p>`:'';
   m.innerHTML=`<div class="modal"><h3>Supprimer ?</h3><p>Le contrat <strong>${c.nom||''}</strong> sera supprimé définitivement, avec toutes ses feuilles.</p>
+    ${avertImpot}
     ${packSuppr}
     <p style="margin-top:10px;font-size:13px">Pour confirmer, tapez <strong>SUPPRIMER</strong> :</p>
     <input class="fi" type="text" autocomplete="off" oninput="this.closest('.modal').querySelector('.btn-suppr-conf').disabled=this.value.trim().toUpperCase()!=='SUPPRIMER'" style="margin-top:6px">
@@ -27853,12 +27927,30 @@ function reglagePrestImpot(c,annee){
   const rA=(imp.annees&&imp.annees[annee])||{};
   return {prestMode:rA.prestMode||'jour', prestJour:rA.prestJour};
 }
-function renderImpot(c,cont){
-  const imp=c.impot||{};
+// 05/12/2026 : feuilles validées rangées par année civile de paiement, et celles sans date de paiement.
+function feuillesImpotParAnnee(c){
   const cles=Object.keys(c.fiches||{}).filter(k=>c.fiches[k]&&c.fiches[k].valide).sort();
   const sansDate=cles.filter(k=>!c.fiches[k].datePaiement);
   const parAnnee={};
   cles.filter(k=>c.fiches[k].datePaiement).forEach(k=>{ const a=c.fiches[k].datePaiement.slice(0,4); (parAnnee[a]=parAnnee[a]||[]).push(k); });
+  Object.values(parAnnee).forEach(l=>l.sort((k1,k2)=>(c.fiches[k1].datePaiement+k1).localeCompare(c.fiches[k2].datePaiement+k2)));
+  return {sansDate,parAnnee};
+}
+// 05/12/2026 : bilan d'une année de paiement pour un contrat — mêmes chiffres pour la tuile de l'onglet Impôt, son
+// impression et l'onglet Impôts de l'Aide. Total (imposable + prestation) et abattements arrondis à l'euro le plus
+// proche, 0,50 compté pour 1 (CGI art. 1724) ; le montant à déclarer se calcule sur ces montants arrondis (demandé par
+// Sophie le 05/12/2026). Il peut être négatif pour un contrat : seul le total de tous les contrats est ramené à 0.
+function bilanImpotAnnee(c,cles){
+  const lignesD=cles.map(k=>donneesImpotFiche(c,k));
+  const tot=ch=>arrondi2Impot(lignesD.reduce((t,l)=>t+l[ch],0));
+  const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement'), totAbPj=tot('abattementPj');
+  const euroImpot=x=>Math.round(arrondi2Impot(x));
+  const totalArr=euroImpot(totImp+totPrest), totalPjArr=euroImpot(totImpPj+totPrest), abArr=euroImpot(totAb), abPjArr=euroImpot(totAbPj);
+  return {lignesD,totImp,totImpPj,totPrest,totalArr,totalPjArr,abArr,abPjArr,aDeclarer:totalArr-abArr,aDeclarerPj:totalPjArr-abPjArr};
+}
+function renderImpot(c,cont){
+  const imp=c.impot||{};
+  const {sansDate,parAnnee}=feuillesImpotParAnnee(c);
   const labelMois=k=>MOIS[parseInt(k.slice(5,7))-1]+' '+k.slice(0,4);
   let html='';
   if(sansDate.length){
@@ -27875,14 +27967,8 @@ function renderImpot(c,cont){
   const prefixe='impot-'+c.id;
   annees.forEach((a,idx)=>{
     const regA=reglagePrestImpot(c,a), modeLibre=regA.prestMode==='libre';
-    const lignesD=parAnnee[a].sort((k1,k2)=>(c.fiches[k1].datePaiement+k1).localeCompare(c.fiches[k2].datePaiement+k2)).map(k=>donneesImpotFiche(c,k));
-    const tot=ch=>arrondi2Impot(lignesD.reduce((t,l)=>t+l[ch],0));
-    const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement'), totAbPj=tot('abattementPj');
-    // 05/12/2026 : total (imposable + prestation) et abattements arrondis à l'euro le plus proche, 0,50 compté pour 1
-    // (CGI art. 1724) ; le montant à déclarer se calcule sur ces montants arrondis (demandé par Sophie le 05/12/2026).
-    const euroImpot=x=>Math.round(arrondi2Impot(x));
-    const totalArr=euroImpot(totImp+totPrest), totalPjArr=euroImpot(totImpPj+totPrest), abArr=euroImpot(totAb), abPjArr=euroImpot(totAbPj);
-    const aDeclarer=totalArr-abArr;
+    const B=bilanImpotAnnee(c,parAnnee[a]);
+    const {lignesD,totImp,totImpPj,totPrest,totalArr,totalPjArr,abArr,abPjArr,aDeclarer}=B;
     const td='padding:6px 3px;font-size:12px;text-align:center';
     const lignes=lignesD.map(l=>`<tr style="border-bottom:1px solid var(--mb)">
         <td style="padding:6px 3px;font-size:12px">${dateISOversTexte(c.fiches[l.key].datePaiement)}<div style="font-size:10px;color:var(--tx2)">${labelMois(l.key)}</div></td>
@@ -27914,6 +28000,7 @@ function renderImpot(c,cont){
     html+=`<div class="card" style="margin-bottom:10px">
       <div class="ctitle" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleTuileImpot(${c.id},'${a}','${idT}','${prefixe}')">
         <span><span id="${idT}-arrow" style="display:inline-block;width:14px">${ouverte?'⌄':'›'}</span> Revenus ${a}</span>
+        <button class="btn bs bsm" onclick="event.stopPropagation();imprimerImpotAnnee(${c.id},'${a}')">🖨️ PDF</button>
       </div>
       <div id="${idT}" style="display:${ouverte?'block':'none'}">
         ${cartePrest}
@@ -27944,6 +28031,35 @@ function renderImpot(c,cont){
     </div>`;
   });
   cont.innerHTML=html;
+}
+// 05/12/2026 : impression d'une tuile « Revenus AAAA » (demandé par Sophie le 05/12/2026) — mêmes chiffres que la tuile.
+function imprimerImpotAnnee(cid,annee){
+  const c=S.contrats.find(x=>x.id==cid);
+  if(!c) return;
+  const cles=feuillesImpotParAnnee(c).parAnnee[annee]||[];
+  if(!cles.length){ alerte('Aucune feuille payée en '+annee+' pour ce contrat.'); return; }
+  const B=bilanImpotAnnee(c,cles);
+  const labelMois=k=>MOIS[parseInt(k.slice(5,7))-1]+' '+k.slice(0,4);
+  const e2=x=>x.toFixed(2).replace('.',',')+' €';
+  const td='padding:6px 8px;border-bottom:1px solid #eee';
+  const lignes=B.lignesD.map(l=>`<tr><td style="${td}">${dateISOversTexte(c.fiches[l.key].datePaiement)}</td><td style="${td}">${labelMois(l.key)}</td><td style="${td};text-align:right">${e2(l.imposable)}</td><td style="${td};text-align:right">${e2(l.prestation)}</td><td style="${td};text-align:right">${e2(l.abattement)}</td><td style="${td};text-align:center">${l.maj4h?'oui':''}</td></tr>`).join('');
+  const ligneT=(lib,val,gras)=>`<tr><td style="padding:5px 8px;${gras?'font-weight:700':''}">${lib}</td><td style="padding:5px 8px;text-align:right;${gras?'font-weight:700':''}">${val}</td></tr>`;
+  const ligneI=txt=>`<tr><td colspan="2" style="padding:0 8px 5px;font-size:11px;font-style:italic;color:#777">${txt}</td></tr>`;
+  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Revenus ${annee} — ${c.nom||''}</title>
+  <style>body{font-family:Arial,sans-serif;font-size:13px;margin:20px}h2{color:#6B4C3B}table{width:100%;border-collapse:collapse}th{background:#f5ede8;padding:8px;text-align:left}</style>
+  </head><body>
+  <h2>${c.nom||''} — Revenus ${annee}</h2>
+  <table><thead><tr><th>Date de paiement</th><th>Mois</th><th style="text-align:right">Montant imposable</th><th style="text-align:right">Prestation en nature</th><th style="text-align:right">Abattement</th><th style="text-align:center">Enfant malade ou handicapé</th></tr></thead>
+  <tbody>${lignes}</tbody></table>
+  <table style="width:60%;margin:18px 0 0 auto;border-top:2px solid #ddd">
+    ${ligneT('Montant imposable',e2(B.totImp))}${ligneI('montant calculé par Pajemploi : '+e2(B.totImpPj))}
+    ${ligneT('Prestation en nature','+ '+e2(B.totPrest))}
+    ${ligneT('Total',B.totalArr+' €')}${ligneI('avec le montant calculé par Pajemploi : '+B.totalPjArr+' €')}
+    ${ligneT('Abattement','− '+B.abArr+' €')}${ligneI('abattement calculé par Pajemploi : '+B.abPjArr+' €')}
+    ${ligneT('Montant à déclarer',B.aDeclarer+' €',true)}
+  </table>
+  <script>window.onload=function(){window.print();}<\/script></body></html>`;
+  const w=window.open('','_blank');w.document.write(html);w.document.close();
 }
 function toggleTuileImpot(contratId,annee,idT,prefixe){
   toggleTuileRegul(idT,prefixe);
