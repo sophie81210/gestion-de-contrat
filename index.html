@@ -10199,7 +10199,7 @@ function buildRecapPajemploi(recap,c,regulExterne,sortie){
   if(_hCongesSupDecl>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+_hCongesSupDecl.toFixed(2)+' h de congés payés</td></tr>';
   const _regul52Diff=recap.regul52Fiche?parseFloat(recap.regul52Fiche.diff||0):0;
   html+=ligneG('Salaire net', (parseFloat(recap.salaireNet||0)+parseFloat(recap.indemCongeMois||0)+_diffEuros+_regul52Diff).toFixed(2)+' €', true, 'var(--m)', _hasRegul&&_diffEuros>0);
-  if(sortie){ sortie.salaireNet=parseFloat((parseFloat(recap.salaireNet||0)+parseFloat(recap.indemCongeMois||0)+_diffEuros+_regul52Diff).toFixed(2)); sortie.hNorm=_hNormDecl; sortie.txNet=parseFloat(recap.txNet||0); sortie.hEnPlus=_hCompDecl+_hSupDecl; }
+  if(sortie){ sortie.salaireNet=parseFloat((parseFloat(recap.salaireNet||0)+parseFloat(recap.indemCongeMois||0)+_diffEuros+_regul52Diff).toFixed(2)); sortie.hNorm=_hNormDecl; sortie.txNet=parseFloat(recap.txNet||0); sortie.hEnPlus=_hCompDecl+_hSupDecl; sortie.hComp=_hCompDecl; sortie.hSup=_hSupDecl; sortie.jours=_joursActDecl+_joursRegul; sortie.joursCg=_joursCgPajemploi; }
   if(_hasRegul&&_diffEuros>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+_diffEuros.toFixed(2)+' € de régularisation de salaire</td></tr>';
   if(parseFloat(recap.indemCgOcc||0)>0) html+=ligneG('Indemnité congés contrat occasionnel', recap.indemCgOcc.toFixed(2)+' € (10%)', true, 'var(--m)');
   if(parseFloat(recap.indemEntretienTotal)>0) html+=ligneG('Indemnité d\'entretien', recap.indemEntretienTotal+' €', true);
@@ -10316,7 +10316,7 @@ function buildRecapCumul(r1,r2,solde,c,sortie){ // 05/12/2026 : sortie, voir bui
   if(hSup>0) html+=ligneG('Heures supplémentaires', hSup.toFixed(2)+' h', true);
   if(hCongesSupC>0) html+='<tr><td colspan="2" style="padding:2px 4px;font-size:11px;color:var(--tx2)">dont '+hCongesSupC.toFixed(2)+' h de congés payés</td></tr>';
   html+=ligneG('Salaire net', salaireNet.toFixed(2)+' €', true, 'var(--m)');
-  if(sortie){ sortie.salaireNet=parseFloat(salaireNet.toFixed(2)); sortie.hNorm=hNormales; sortie.txNet=parseFloat(parseFloat(r1.txNet||r2.txNet||0).toFixed(2)); sortie.hEnPlus=hComp+hSup; }
+  if(sortie){ sortie.salaireNet=parseFloat(salaireNet.toFixed(2)); sortie.hNorm=hNormales; sortie.txNet=parseFloat(parseFloat(r1.txNet||r2.txNet||0).toFixed(2)); sortie.hEnPlus=hComp+hSup; sortie.hComp=hComp; sortie.hSup=hSup; sortie.jours=nbJoursTrav; sortie.joursCg=(montantCongesPayesMoisC>0?nbCongesPayesMoisC:0); }
   if(r1.regul52Fiche) html+=ligneG('Régularisation congés '+r1.regul52Fiche.anneeRef+'/'+(r1.regul52Fiche.anneeRef+1)+(r1.regul52Fiche.motif==='garantie46'?pastilleAide('conge-avenant'):' (10ème)'), parseFloat(r1.regul52Fiche.diff||0).toFixed(2)+' € net', true, 'var(--m)');
   if(r2.regul52Fiche) html+=ligneG('Régularisation congés '+r2.regul52Fiche.anneeRef+'/'+(r2.regul52Fiche.anneeRef+1)+(r2.regul52Fiche.motif==='garantie46'?pastilleAide('conge-avenant'):' (10ème)'), parseFloat(r2.regul52Fiche.diff||0).toFixed(2)+' € net', true, 'var(--m)');
   const indemOccC=parseFloat(r1.indemCgOcc||0)+parseFloat(r2.indemCgOcc||0);
@@ -27831,12 +27831,22 @@ function donneesImpotFiche(c,key){
   let ab=0;
   jours.forEach(d=>{ const smic=parseFloat(getParamAt('smic',d.date).valeur)||0; ab+=coefH*smic*Math.min(d.h,8)/8; });
   const abattement=arrondi2Impot(ab);
+  // 05/12/2026 : abattement tel que Pajemploi le calcule (fiche PASRAU net-entreprises n° 2076, règle donnée par Sophie
+  // le 05/12/2026), à partir de la carte « Déclaration Pajemploi » : jours = jours d'activité + jours de congés payés,
+  // chacun arrondi au supérieur ; heures = normales + complémentaires + supplémentaires, chacune arrondie au plus proche.
+  // 8 h par jour ou plus → jours × 3 h de SMIC ; moins → heures × 3 h de SMIC / 8 (4 h si la case du mois est cochée).
+  // SMIC du mois travaillé. Vérifié sur les récapitulatifs Pajemploi de janvier, mars et juin 2026 (13 lignes au centime).
+  const arrJ=x=>Math.ceil(parseFloat(parseFloat(x||0).toFixed(1))-1e-9), arrH=x=>Math.round(parseFloat(parseFloat(x||0).toFixed(2)));
+  const joursPj=arrJ(sortie.jours)+arrJ(sortie.joursCg);
+  const heuresPj=arrH(sortie.hNorm)+arrH(sortie.hComp)+arrH(sortie.hSup);
+  const smicMois=parseFloat(getParamAt('smic',key+'-01').valeur)||0;
+  const abattementPj=joursPj>0?arrondi2Impot(heuresPj/joursPj>=8?joursPj*coefH*smicMois:heuresPj*coefH*smicMois/8):0;
   // 05/12/2026 : choix et montant par jour propres à chaque année de paiement (demandé par Sophie le 05/12/2026).
   const regA=reglagePrestImpot(c,(fiche.datePaiement||'').slice(0,4));
   let prestation=0;
   if(regA.prestMode==='libre') prestation=parseFloat((imp.prestLibre||{})[key])||0;
   else prestation=arrondi2Impot((parseFloat(regA.prestJour)||0)*jours.length);
-  return {key,imposable,imposablePj,prestation:arrondi2Impot(prestation),abattement,nbJours:jours.length,indemRepas,maj4h:coefH===4};
+  return {key,imposable,imposablePj,prestation:arrondi2Impot(prestation),abattement,abattementPj,nbJours:jours.length,indemRepas,maj4h:coefH===4};
 }
 function reglagePrestImpot(c,annee){
   const imp=c.impot||{};
@@ -27867,7 +27877,7 @@ function renderImpot(c,cont){
     const regA=reglagePrestImpot(c,a), modeLibre=regA.prestMode==='libre';
     const lignesD=parAnnee[a].sort((k1,k2)=>(c.fiches[k1].datePaiement+k1).localeCompare(c.fiches[k2].datePaiement+k2)).map(k=>donneesImpotFiche(c,k));
     const tot=ch=>arrondi2Impot(lignesD.reduce((t,l)=>t+l[ch],0));
-    const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement');
+    const totImp=tot('imposable'), totImpPj=tot('imposablePj'), totPrest=tot('prestation'), totAb=tot('abattement'), totAbPj=tot('abattementPj');
     const aDeclarer=arrondi2Impot(totImp+totPrest-totAb);
     const td='padding:6px 3px;font-size:12px;text-align:center';
     const lignes=lignesD.map(l=>`<tr style="border-bottom:1px solid var(--mb)">
@@ -27919,6 +27929,7 @@ function renderImpot(c,cont){
             <button onclick="infoImpotPajemploi()" style="background:none;border:1px solid var(--tx3);border-radius:50%;width:16px;height:16px;font-size:10px;line-height:1;padding:0;cursor:pointer;color:var(--tx2)">?</button></div>
           ${ligneT('Prestation en nature','+ '+totPrest.toFixed(2)+' €')}
           ${ligneT('Abattement','− '+totAb.toFixed(2)+' €')}
+          <div style="font-size:11px;font-style:italic;color:var(--tx2);padding:0 2px 4px">abattement calculé par Pajemploi : ${totAbPj.toFixed(2)} €</div>
           ${ligneT('Montant à déclarer',aDeclarer.toFixed(2)+' €',true)}
         </div>
         ${alerteRepas}
