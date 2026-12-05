@@ -2466,25 +2466,34 @@ function switchAideTab(t){
 function renderAideImpots(){
   const cont=document.getElementById('aide-impots');
   if(!cont) return;
-  const parAn={}, sansDate=[];
+  // 06/12/2026 : les feuilles validées sans date de paiement sont signalées dans chaque tuile, contrat par contrat
+  // (demandé par Sophie le 06/12/2026) : pour l'année AAAA, celles de décembre AAAA-1 à décembre AAAA inclus, les
+  // mois qui ont pu être payés cette année-là.
+  const parAn={}, sansDateParAn={}, anneesSD=new Set();
   (S.contrats||[]).forEach(c=>{
     try{
       const f=feuillesImpotParAnnee(c);
-      if(f.sansDate.length) sansDate.push((c.nom||'')+' ('+f.sansDate.length+')');
       Object.keys(f.parAnnee).forEach(a=>{ (parAn[a]=parAn[a]||[]).push({c,B:bilanImpotAnnee(c,f.parAnnee[a])}); });
+      f.sansDate.forEach(k=>{
+        anneesSD.add(k.slice(0,4));
+        [parseInt(k.slice(0,4)), k.slice(5,7)==='12'?parseInt(k.slice(0,4))+1:null].forEach(a=>{
+          if(!a) return; const l=(sansDateParAn[a]=sansDateParAn[a]||{}); l[c.id]=l[c.id]||{nom:c.nom||'',n:0}; l[c.id].n++;
+        });
+      });
     }catch(e){ console.error('Impôts — contrat '+c.id,e); }
   });
-  const annees=Object.keys(parAn).sort().reverse();
+  const annees=[...new Set([...Object.keys(parAn),...anneesSD])].sort().reverse();
   let html='';
-  if(sansDate.length) html+=`<div class="card" style="margin-bottom:12px;border-left:3px solid var(--al);font-size:12px;color:var(--tx2);line-height:1.5"><strong style="color:var(--al)">⚠ Feuilles validées sans date de paiement, non comptées :</strong> ${sansDate.join(', ')}. La date se saisit tout en bas de chaque feuille de présence.</div>`;
-  if(!annees.length){ cont.innerHTML=html+`<div class="card"><div style="text-align:center;padding:24px;color:var(--tx2);font-size:13px">Aucune feuille validée avec une date de paiement pour l'instant.</div></div>`; return; }
+  if(!annees.length){ cont.innerHTML=`<div class="card"><div style="text-align:center;padding:24px;color:var(--tx2);font-size:13px">Aucune feuille validée pour l'instant.</div></div>`; return; }
   const prefixe='aide-impot';
   const mem=S._aideImpotTuile, modes=S._aideImpotMode||{};
   annees.forEach((a,idx)=>{
     const ouverte=mem!==undefined?mem===a:idx===0;
     const idT=prefixe+'-'+a, mode=modes[a]||null;
-    const lignes=parAn[a].sort((x,y)=>(x.c.nom||'').localeCompare(y.c.nom||''));
+    const lignes=(parAn[a]||[]).sort((x,y)=>(x.c.nom||'').localeCompare(y.c.nom||''));
     let tableau='';
+    const sd=Object.values(sansDateParAn[a]||{}).sort((x,y)=>x.nom.localeCompare(y.nom));
+    const rappelSD=sd.length?`<div style="margin-bottom:10px;padding:8px 10px;border-left:3px solid var(--al);background:var(--mp);border-radius:var(--rs);font-size:12px;color:var(--tx2);line-height:1.5"><strong style="color:var(--al)">⚠ Feuilles validées sans date de paiement, non comptées :</strong> ${sd.map(x=>x.nom+' ('+x.n+')').join(', ')}. La date se saisit tout en bas de chaque feuille de présence.</div>`:'';
     if(mode){
       const pj=mode==='pj';
       const td='padding:6px 4px;font-size:12px;text-align:right;white-space:nowrap';
@@ -2509,6 +2518,7 @@ function renderAideImpots(){
         <span id="${idT}-arrow" style="display:inline-block;width:14px">${ouverte?'⌄':'›'}</span> Revenus ${a}
       </div>
       <div id="${idT}" style="display:${ouverte?'block':'none'}">
+        ${rappelSD}
         <div style="text-align:center;font-weight:700;font-size:14px;margin:4px 0 10px">Calcul de l'abattement d'impôt</div>
         <div style="display:flex;gap:8px">${bouton('cgi','selon le Code Général des Impôts')}${bouton('pj',"selon l'Urssaf-Pajemploi")}</div>
         ${tableau}
