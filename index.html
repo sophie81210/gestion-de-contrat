@@ -9020,11 +9020,15 @@ function imprimerFiche(contratId,key){
     if(soldePdf.indemConges){
       soldeRows+='<tr><td>'+soldePdf.indemConges.label+'</td><td>'+soldePdf.indemConges.montantNet.toFixed(2)+' \u20AC net</td></tr>';
     }
+    // 06/12/2026 : jours de fractionnement non pris, comme l'encadré de la feuille (demandé par Sophie le 06/12/2026).
+    if(soldePdf.fracRupture) soldeRows+='<tr><td>Jours de fractionnement non pris ('+soldePdf.fracRupture.jours+' j)</td><td>'+soldePdf.fracRupture.montantNet.toFixed(2)+' € net</td></tr>';
     if(soldePdf.indemPreavis){
       const sensLbl=soldePdf.indemPreavis.sens==='remboursement'?' (\u00E0 rembourser)':'';
       const sg=soldePdf.indemPreavis.sens==='remboursement'?'\u2212 ':'';
       soldeRows+='<tr><td>Indemnité de préavis ('+soldePdf.indemPreavis.joursRestants+' j)'+sensLbl+'</td><td>'+sg+soldePdf.indemPreavis.montantNet.toFixed(2)+' \u20AC net</td></tr>';
     }
+    if(soldePdf.precarite) soldeRows+='<tr><td>Indemnité de précarité (10%)</td><td>'+soldePdf.precarite.montantNet.toFixed(2)+' \u20AC net</td></tr>';
+    if(soldePdf.salairesRestants) soldeRows+='<tr><td>Salaires restants jusqu\'à la fin du CDD</td><td>'+soldePdf.salairesRestants.montantNet.toFixed(2)+' \u20AC net</td></tr>';
     if(soldePdf.indemRupture){
       soldeRows+='<tr><td>Indemnité de rupture (1/80\u00E8me)</td><td>'+soldePdf.indemRupture.montantBrut.toFixed(2)+' \u20AC brut</td></tr>';
     }
@@ -9792,7 +9796,15 @@ function calcSoldeToutCompte(c, key){
     if(ir) indemRupture={montantBrut:ir.montantBrut};
   }
   
-  return {regul, indemConges, fracRupture, indemPreavis, indemRupture, dateFinContrat};
+  // 06/12/2026 : CDD — indemnité de précarité et salaires restants jusqu'au terme, mêmes calculs que l'onglet Rupture.
+  // Ils manquaient à l'encadré « Solde de tout compte » de la dernière feuille (accord de Sophie le 06/12/2026).
+  let precarite=null, salairesRestants=null;
+  if(c.typeDuree==='cdd'){
+    const coefC=coefNetSoldeCdd(c,rp);
+    if(cddAvecPrecarite(motif)){ const ip=calcIndemPrecariteCdd(c); if(ip>0) precarite={montantBrut:ip,montantNet:parseFloat((ip*coefC).toFixed(2))}; }
+    if(cddAvecSalairesRestants(motif)&&rp.dateSignif){ const sr=calcSalairesRestantsCdd(c,rp.dateSignif); if(sr>0) salairesRestants={montantNet:sr,montantBrut:parseFloat((sr/coefC).toFixed(2))}; }
+  }
+  return {regul, indemConges, fracRupture, indemPreavis, indemRupture, precarite, salairesRestants, dateFinContrat};
 }
 
 // ─── ENCART SOLDE DE TOUT COMPTE (affiché en bas de la fiche du mois de clôture) ───────────
@@ -9824,6 +9836,16 @@ function buildSoldeToutCompteHtml(c, recap, solde, ficheValide){
     const signe=solde.indemPreavis.sens==='remboursement'?-1:1;
     html+=`<div style="${ls}"><span>Indemnité de préavis (${solde.indemPreavis.joursRestants} j)${sensLabel}</span><span style="${vs};color:${solde.indemPreavis.sens==='remboursement'?'var(--al)':'var(--m)'}">${signe<0?'− ':''}${solde.indemPreavis.montantNet.toFixed(2)} € net</span></div>`;
     totalSoldeNet+=signe*parseFloat(solde.indemPreavis.montantNet||0);
+  }
+  if(solde.precarite){
+    html+=`<div style="${ls}"><span>Indemnité de précarité (10%)</span><span style="${vs}">${solde.precarite.montantNet.toFixed(2)} € net</span></div>`;
+    totalSoldeNet+=parseFloat(solde.precarite.montantNet||0);
+    totalSoldeBrut+=parseFloat(solde.precarite.montantBrut||0);
+  }
+  if(solde.salairesRestants){
+    html+=`<div style="${ls}"><span>Salaires restants jusqu'à la fin du CDD</span><span style="${vs}">${solde.salairesRestants.montantNet.toFixed(2)} € net</span></div>`;
+    totalSoldeNet+=parseFloat(solde.salairesRestants.montantNet||0);
+    totalSoldeBrut+=parseFloat(solde.salairesRestants.montantBrut||0);
   }
   if(solde.indemRupture){
     html+=`<div style="${ls}"><span>Indemnité de rupture (1/80ème)</span><span style="${vs}">${solde.indemRupture.montantBrut.toFixed(2)} € brut</span></div>`;
@@ -21933,7 +21955,17 @@ function renderRuptureCDD(c, cont){
   const dateSitStr=dateSit?dateSit.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'—';
   const motif=rp.motif||'';
 
-  const calcIndemPrecarite=()=>calcIndemPrecariteCdd(c);
+  // 06/12/2026 : rupture confirmée, feuilles pas toutes validées — précarité calculée comme si elles l'étaient
+  // (preparerFeuillesProjetees), comme l'encadré « Solde de tout compte » de la dernière feuille : les deux affichent le
+  // même montant, celui que donnera la validation (demandé par Sophie le 06/12/2026).
+  const calcIndemPrecarite=()=>{
+    if(c.rupture&&c.rupture.confirmee&&!c._ruptureTemp){
+      const dFinP=getDateFinContrat(c);
+      const projP=dFinP?preparerFeuillesProjetees(c,dFinP):null;
+      if(projP) return projP.executer(cP=>calcIndemPrecariteCdd(cP));
+    }
+    return calcIndemPrecariteCdd(c);
+  };
   const calcSalairesRestants=d=>calcSalairesRestantsCdd(c,d);
 
   // ─── Solde congés ───
@@ -27946,13 +27978,10 @@ function donneesImpotFiche(c,key){
     if(solde.indemConges) sal+=parseFloat(solde.indemConges.montantNet||0);
     if(solde.fracRupture) sal+=parseFloat(solde.fracRupture.montantNet||0);
     if(solde.indemPreavis) sal+=(solde.indemPreavis.sens==='remboursement'?-1:1)*parseFloat(solde.indemPreavis.montantNet||0);
-    // 06/12/2026 : CDD — indemnité de précarité et salaires restants, imposables comme le salaire, mêmes montants que
-    // l'onglet Rupture (oubli corrigé avec l'accord de Sophie le 06/12/2026).
-    if(c.typeDuree==='cdd'&&c.rupture){
-      const rpC=c.rupture, coefC=coefNetSoldeCdd(c,rpC);
-      if(cddAvecPrecarite(rpC.motif||'')){ const ip=calcIndemPrecariteCdd(c); if(ip>0) sal+=parseFloat((ip*coefC).toFixed(2)); }
-      if(cddAvecSalairesRestants(rpC.motif||'')&&rpC.dateSignif){ const sr=calcSalairesRestantsCdd(c,rpC.dateSignif); if(sr>0) sal+=sr; }
-    }
+    // 06/12/2026 : CDD — indemnité de précarité et salaires restants, imposables comme le salaire (oubli corrigé avec
+    // l'accord de Sophie le 06/12/2026).
+    if(solde.precarite) sal+=parseFloat(solde.precarite.montantNet||0);
+    if(solde.salairesRestants) sal+=parseFloat(solde.salairesRestants.montantNet||0);
   }
   sal=arrondi2Impot(sal);
   const indemRepas=arrondi2Impot(sommeP('indemRepasTotal'));
