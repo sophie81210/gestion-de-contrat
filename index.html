@@ -2613,7 +2613,9 @@ function toggleTuileAideImpot(annee,idT,prefixe){
 }
 
 // ══ AIDE › COÛT ══
-// 07/12/2026 : onglet « Coût » de l'Aide (demandé par Sophie le 07/12/2026) — quatre calculettes l'une sous l'autre.
+// 07/12/2026 : onglet « Coût » de l'Aide, renommé « Simulateurs » (demandé par Sophie le 07/12/2026). Le même jour, la
+// calculette 2 a rejoint la carte Mensualisation (partie « Coût horaire ») et la 3 n'y garde que le coût horaire moyen
+// de la mensualisation (saisie libre et boutons des contrats retirés, demandé par Sophie) : deux cartes restent.
 // Rien n'est enregistré : les saisies vivent le temps de la session (S._cout) et se perdent au rechargement ; un
 // bouton PDF par calculette garde une trace. Aucun calcul de paie n'est modifié.
 //  1. Mensualisation : heures mensuelles = somme (heures par semaine × semaines) ÷ 12, entières à l'heure la plus
@@ -2623,9 +2625,8 @@ function toggleTuileAideImpot(annee,idT,prefixe){
 //     feuilles ; négocié (par jour ou par heure) : jamais moins que le légal du jour.
 //  2. Taux horaire net qui garde le coût horaire au niveau du coût de référence (paramètre « coût horaire de
 //     référence ») une fois les indemnités déduites, avec les saisies de la mensualisation sauf le taux ; puis le
-//     même calcul pour un coût visé à ± x % du coût de référence. Taux arrondi au centime inférieur (ne pas dépasser).
-//  3. Coût horaire moyen = (salaire net + entretien + repas du mois) ÷ heures mensuelles ; saisie libre, reprise de
-//     la mensualisation, ou boutons des contrats en cours (version en vigueur aujourd'hui).
+//     même calcul pour un coût horaire souhaité saisi. Taux arrondi au centime inférieur (ne pas dépasser).
+//  3. Coût horaire moyen de la mensualisation = (salaire net + entretien + repas du mois) ÷ heures déclarées.
 //  4. Coût horaire du mois : même formule sur la déclaration du mois (carte « Déclaration Pajemploi ») de chaque
 //     contrat en cours : dernière feuille validée, mois en cours et mois suivant (décidé par Sophie le 07/12/2026 —
 //     le but est d'anticiper un dépassement). Feuilles non validées projetées comme dans l'estimation de l'onglet
@@ -2639,7 +2640,7 @@ const coutArr=x=>Math.round((x+1e-9)*100)/100;
 function coutAujourdhui(){ return dateToStr(new Date()); }
 function coutEtat(){
   if(!S._cout) S._cout={tc:'52',lignes:[{h:'',j:'',n:'52'}],maj:'',taux:'',ieType:'legal',ieMontant:'',iePer:'jour',repas:'',cible:'',
-    reprise:true,c3:{h:'',taux:'',j:'',ent:'',rep:'',src:'',s52:false}};
+    };
   return S._cout;
 }
 // Plafond du coût horaire en vigueur à une date (null si absent) ; dépassement jugé sur le coût arrondi au centime,
@@ -2697,55 +2698,9 @@ function coutCalc2(r1){
   return {ref,ok:true,indemH:(r1.entC+r1.repC)/hD,t1:tauxPour(ref.valeur),cible2:cible2>0?cible2:null,t2:cible2>0?tauxPour(cible2):null};
 }
 function coutCalc3(r1){
-  const st=coutEtat();
-  if(st.reprise){
-    if(!(r1.ok&&r1.sal!==null)) return {ok:false,reprise:true};
-    const hD=Math.round(r1.H)||r1.H; // heures déclarées à Pajemploi, en nombre entier (Sophie, 07/12/2026)
-    return {ok:true,reprise:true,H:r1.H,hD,sal:r1.sal,ent:r1.entC,rep:r1.repC,cout:(r1.sal+r1.entC+r1.repC)/hD,s52:r1.k52<1};
-  }
-  const c3=st.c3, H=coutNum(c3.h), t=coutNum(c3.taux), J=coutNum(c3.j)||0;
-  if(!(H>0&&t>0)) return {ok:false,reprise:false};
-  const sal=coutArr(H*t), ent=coutArr((coutNum(c3.ent)||0)*J), rep=coutArr((coutNum(c3.rep)||0)*J);
-  const hD=Math.round(H)||H; // salaire sur les heures exactes, coût sur les heures déclarées en nombre entier
-  return {ok:true,reprise:false,H,hD,J,sal,ent,rep,cout:(sal+ent+rep)/hD,s52:!!c3.s52};
-}
-// Données d'un contrat en cours pour la 3e calculette : version en vigueur aujourd'hui.
-function coutDonneesContrat(c){
-  const v=getVersionActive(c);
-  const H=parseFloat(v.hMensu)||0, taux=parseFloat(v.txNet)||0;
-  let J=parseFloat(v.nbJoursMois)||0;
-  // Jours par mois non enregistrés (0) : même calcul que le formulaire du contrat (jours par semaine × semaines ÷ 12).
-  if(!(J>0)){
-    if(v.th==='fixe'&&Array.isArray(v.joursFixe)){
-      const nbJ=v.joursFixe.filter(x=>x&&x.d&&x.f).length;
-      J=parseFloat((nbJ*getNbSemReel(v,c)/12).toFixed(1));
-    } else if(v.th==='sem'&&Array.isArray(v.semTypes)){
-      J=Math.round(v.semTypes.reduce((t,st)=>t+(st.jours||[]).filter(x=>x&&x.d&&x.f).length*(parseFloat(st.nb)||0),0)/12);
-    } else if(v.th==='plan'&&v.planType==='var'&&Array.isArray(v.planVar)){
-      J=Math.round(v.planVar.reduce((t,x)=>t+(parseFloat(x.j)||0)*(parseFloat(x.s)||0),0)/12);
-    } else if(v.th==='plan'&&v.jMaxMin){
-      J=Math.round(parseFloat(v.jMaxMin)*getNbSemReel(v,c)/12);
-    }
-  }
-  // Contrat sur 52 semaines : jours par mois sans les 5 semaines de congés (heure par jour inchangée).
-  const s52=(v.tc||c.tc)==='52';
-  const hj=J>0?H/J:0;
-  if(s52) J=parseFloat((J*47/52).toFixed(1));
-  const pIE=getParamAt('indemEntretien',coutAujourdhui());
-  const legal=Math.max(pIE.parJour||2.65,(pIE.parHeure||0.425)*hj);
-  const src=getCibleEditionDirecte(c);
-  const type=src.indemType||c.indemType, mont=src.indemType?src.indemMontant:c.indemMontant, per=src.indemType?src.indemPer:c.indemPer;
-  let ent=legal;
-  if(type==='nego'&&mont) ent=Math.max(per==='journalier'?mont:mont*hj,legal);
-  const rep=(c.repas||[]).reduce((t,x)=>t+(parseFloat(x)||0),0);
-  return {H,taux,J,ent:coutArr(ent),rep:coutArr(rep),s52};
-}
-function coutDepuisContrat(id){
-  const c=(S.contrats||[]).find(x=>x.id==id); if(!c) return;
-  const d=coutDonneesContrat(c), st=coutEtat();
-  st.reprise=false;
-  st.c3={h:String(d.H),taux:String(d.taux),j:String(d.J),ent:String(d.ent),rep:String(d.rep),src:c.nom||'',s52:d.s52};
-  renderAideCout();
+  if(!(r1.ok&&r1.sal!==null)) return {ok:false};
+  const hD=Math.round(r1.H)||r1.H; // heures déclarées à Pajemploi, en nombre entier (Sophie, 07/12/2026)
+  return {ok:true,H:r1.H,hD,sal:r1.sal,ent:r1.entC,rep:r1.repC,cout:(r1.sal+r1.entC+r1.repC)/hD};
 }
 // 4e calculette : dernière feuille validée, mois en cours et mois suivant de chaque contrat en cours.
 function coutMoisDecale(key,n){ const [a,m]=key.split('-').map(Number); const d=new Date(a,m-1+n,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
@@ -2892,8 +2847,6 @@ function renderAideCout(){
       <div><span style="${lab}">Nombre de semaines</span>${inp(l.n,`coutSetLigne(${i},'n',this.value)`,80,'ex : 46')}</div>
       ${st.lignes.length>1?`<button class="btn bd bsm" onclick="coutSupprLigne(${i})" title="Retirer ce type de semaines">✕</button>`:''}
     </div>`).join('');
-  const contrats=coutContratsEnCours().filter(c=>c.tc!=='occ'&&parseFloat(getVersionActive(c).hMensu)>0);
-  const c3=st.c3;
   let html=`<div class="card" style="margin-bottom:10px">
     ${titre('Mensualisation',1)}
     <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:10px">
@@ -2918,25 +2871,11 @@ function renderAideCout(){
     <div id="cout-r1"></div>
     <div style="border-top:2px solid var(--mb);margin-top:10px;padding-top:8px">
       <div style="font-size:13px;font-weight:700;margin-bottom:6px">Coût horaire</div>
+      <div id="cout-r3"></div>
       <div id="cout-r2"></div>
       <div style="margin:10px 0"><span style="${lab}">Coût horaire souhaité (€)</span>${inp(st.cible,`coutSet('cible',this.value)`,80,'ex : 5,20')}</div>
       <div id="cout-r2b"></div>
     </div>
-  </div>
-  <div class="card" style="margin-bottom:10px">
-    ${titre('Coût horaire moyen',3)}
-    <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px"><input type="checkbox" ${st.reprise?'checked':''} onchange="coutReprise(this.checked)"> Reprendre les informations de la mensualisation ci-dessus</label>
-    ${st.reprise?'':`${contrats.length?`<div style="${lab}">Remplir avec un contrat en cours :</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${contrats.map(c=>`<button class="btn ${c3.src===(c.nom||'')?'bp':'bs'} bsm" onclick="coutDepuisContrat(${c.id})">${c.nom||''}</button>`).join('')}</div>`:''}
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <div><span style="${lab}">Heures par mois</span>${inp(c3.h,`coutSet3('h',this.value)`,80,'ex : 140')}</div>
-      <div><span style="${lab}">Taux horaire net (€)</span>${inp(c3.taux,`coutSet3('taux',this.value)`,80,'ex : 4,00')}</div>
-      <div><span style="${lab}">Jours par mois</span>${inp(c3.j,`coutSet3('j',this.value)`,80,'ex : 14')}</div>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <div><span style="${lab}">Indemnité d'entretien par jour (€)</span>${inp(c3.ent,`coutSet3('ent',this.value)`,80,'ex : 4,25')}</div>
-      <div><span style="${lab}">Indemnité de repas par jour (€)</span>${inp(c3.rep,`coutSet3('rep',this.value)`,80,'ex : 3,50')}</div>
-    </div>`}
-    <div id="cout-r3"></div>
   </div>
   <div class="card" style="margin-bottom:10px">
     ${titre('Coût horaire du mois',4)}
@@ -2979,21 +2918,11 @@ function majCout(){
   else set('cout-r2',`<div style="font-size:13px;padding:3px 2px">${COUT_LIB_REF(r2.ref)}</div>
       ${r2.t1>0?ligne('Taux horaire net maximum à appliquer',coutF(r2.t1)+' €',true):`<div style="font-size:12px;color:var(--al)">⚠ Les indemnités dépassent déjà le coût de référence.</div>`}`);
   set('cout-r2b',((r2.ok&&r2.t2!==null)?`${r2.t2>0?ligne('Taux horaire net à appliquer',coutF(r2.t2)+' €',true):`<div style="font-size:12px;color:var(--al)">⚠ Les indemnités dépassent ce coût horaire.</div>`}
-      ${coutDepasse(r2.cible2,coutPlafondAu(coutAujourdhui()))?`<div style="font-size:12px;color:var(--al)">⚠ Ce coût horaire dépasse le plafond de ${coutF(coutPlafondAu(coutAujourdhui()))} € : au-delà, l'employeur paie des charges sociales.</div>`:''}`:'')+((r2.ok&&coutProche(r2.cible2))?coutGarde(false):'')+(r2.ok?note(COUT_NOTE52):''));
-  // 3. Coût horaire moyen
-  const ref=coutRefAujourdhui(), plaf3=coutPlafondAu(coutAujourdhui());
-  if(!r3.ok) set('cout-r3',vide(r3.reprise?'Remplissez la mensualisation ci-dessus, taux horaire compris.':'Indiquez au moins les heures par mois et le taux horaire net.'));
-  else set('cout-r3',`<div style="border-top:2px solid var(--mb);padding-top:6px">
-      ${ligne('Salaire net',coutF(r3.sal)+' €')}
-      ${ligne('Indemnité d’entretien',coutF(r3.ent)+' €')}
-      ${ligne('Indemnités de repas',coutF(r3.rep)+' €')}
-      ${ligne('Heures mensuelles'+(r3.hD!==r3.H?' <i>('+coutF(r3.H)+')</i>':''),r3.hD+' h')}
-      ${coutDepasse(r3.cout,plaf3)?`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 2px;font-size:13px;font-weight:700;color:var(--al)"><span>Coût horaire moyen</span><span style="white-space:nowrap">${coutF(r3.cout)} €</span></div>
-        <div style="font-size:12px;color:var(--al);padding:0 2px 4px">⚠ Au-dessus du plafond de ${coutF(plaf3)} € : au-delà, l'employeur paie des charges sociales.</div>`:ligne('Coût horaire moyen',coutF(r3.cout)+' €',true)}
-      ${note(COUT_NOTE52)}
-      ${ref?note('Coût horaire de référence en vigueur : '+coutF(ref.valeur)+' €'+(plaf3!==null?' ; plafond : '+coutF(plaf3)+' €':'')):''}
-      ${coutProche(r3.cout)?coutGarde(false):''}
-    </div>`);
+      ${coutDepasse(r2.cible2,coutPlafondAu(coutAujourdhui()))?`<div style="font-size:12px;color:var(--al)">⚠ Ce coût horaire dépasse le plafond de ${coutF(coutPlafondAu(coutAujourdhui()))} € : au-delà, l'employeur paie des charges sociales.</div>`:''}`:'')+(((r2.ok&&coutProche(r2.cible2))||(r3.ok&&coutProche(r3.cout)))?coutGarde(false):'')+((r2.ok||r3.ok)?note(COUT_NOTE52):''));
+  // 3. Coût horaire moyen de la mensualisation : une ligne, au-dessus du coût de référence.
+  const plaf3=coutPlafondAu(coutAujourdhui());
+  set('cout-r3',!r3.ok?'':coutDepasse(r3.cout,plaf3)?`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 2px;font-size:13px;font-weight:700;color:var(--al)"><span>Coût horaire moyen</span><span style="white-space:nowrap">${coutF(r3.cout)} €</span></div>
+      <div style="font-size:12px;color:var(--al);padding:0 2px 4px">⚠ Au-dessus du plafond de ${coutF(plaf3)} € : au-delà, l'employeur paie des charges sociales.</div>`:ligne('Coût horaire moyen',coutF(r3.cout)+' €',true));
 }
 function majCout4(lancer){
   const el=document.getElementById('cout-r4'); if(!el) return;
@@ -3011,7 +2940,6 @@ function majCout4(lancer){
   setTimeout(afficher,30);
 }
 function coutSet(champ,val){ coutEtat()[champ]=val; if(champ==='iePer') return majCout(); majCout(); }
-function coutSet3(champ,val){ const st=coutEtat(); st.c3[champ]=val; st.c3.src=''; st.c3.s52=false; majCout(); }
 function coutSetLigne(i,champ,val){ const st=coutEtat(); if(st.lignes[i]) st.lignes[i][champ]=val; majCout(); }
 function coutAjoutLigne(){ coutEtat().lignes.push({h:'',j:'',n:''}); renderAideCout(); }
 function coutSupprLigne(i){ const st=coutEtat(); st.lignes.splice(i,1); if(!st.lignes.length) st.lignes.push({h:'',j:'',n:''}); renderAideCout(); }
@@ -3021,7 +2949,6 @@ function coutTc(tc){
   renderAideCout();
 }
 function coutIe(t){ coutEtat().ieType=t; renderAideCout(); }
-function coutReprise(v){ coutEtat().reprise=v; renderAideCout(); }
 // Impression d'une calculette : saisies et résultats.
 function imprimerCout(n){
   const st=coutEtat(), r1=coutCalc1();
@@ -3049,28 +2976,20 @@ function imprimerCout(n){
     if(r1.sal!==null) R('Total par mois',coutF(r1.sal+r1.ent+r1.rep)+' €',true);
     if(r1.avert) apres+='<p style="color:#a05a00">⚠ '+r1.avert+'</p>';
     apres+='<p style="font-size:11px;font-style:italic;color:#777">Indemnités calculées sur la moyenne des jours par mois ; le montant réel dépend des jours de présence.</p>';
-    const r2=coutCalc2(r1);
-    if(r2.ok){
+    const r2=coutCalc2(r1), r3=coutCalc3(r1), plafI=coutPlafondAu(coutAujourdhui());
+    if(r2.ok||r3.ok){
       S_('Coût horaire');
-      R(COUT_LIB_REF(r2.ref),'');
-      R('Taux horaire net maximum à appliquer',r2.t1>0?coutF(r2.t1)+' €':'indemnités supérieures au coût de référence',true);
-      if(r2.t2!==null){ R('Coût horaire souhaité',coutF(r2.cible2)+' €'); R('Taux horaire net à appliquer',r2.t2>0?coutF(r2.t2)+' €':'indemnités supérieures à ce coût',true); }
-      if(r2.t2!==null&&coutDepasse(r2.cible2,coutPlafondAu(coutAujourdhui()))) apres+='<p style="color:#c0392b">⚠ Ce coût horaire dépasse le plafond de '+coutF(coutPlafondAu(coutAujourdhui()))+' € : au-delà, l’employeur paie des charges sociales.</p>';
-      if(coutProche(r2.cible2)) apres+=coutGarde(true);
+      if(r3.ok) R('Coût horaire moyen',coutF(r3.cout)+' €',true);
+      if(r3.ok&&coutDepasse(r3.cout,plafI)) apres+='<p style="color:#c0392b;font-weight:700">⚠ Coût horaire moyen au-dessus du plafond de '+coutF(plafI)+' € : au-delà, l’employeur paie des charges sociales.</p>';
+      if(r2.ok){
+        R(COUT_LIB_REF(r2.ref),'');
+        R('Taux horaire net maximum à appliquer',r2.t1>0?coutF(r2.t1)+' €':'indemnités supérieures au coût de référence',true);
+        if(r2.t2!==null){ R('Coût horaire souhaité',coutF(r2.cible2)+' €'); R('Taux horaire net à appliquer',r2.t2>0?coutF(r2.t2)+' €':'indemnités supérieures à ce coût',true); }
+        if(r2.t2!==null&&coutDepasse(r2.cible2,plafI)) apres+='<p style="color:#c0392b">⚠ Le coût horaire souhaité dépasse le plafond de '+coutF(plafI)+' € : au-delà, l’employeur paie des charges sociales.</p>';
+      }
+      if((r2.ok&&coutProche(r2.cible2))||(r3.ok&&coutProche(r3.cout))) apres+=coutGarde(true);
       apres+='<p style="font-size:11px;font-style:italic;color:#777">'+COUT_NOTE52+'</p>';
     }
-  } else if(n===3){
-    titre='Coût horaire moyen'; const r3=coutCalc3(r1);
-    if(!r3.ok){ alerte(r3.reprise?'Remplissez d’abord la mensualisation, taux horaire compris.':'Indiquez d’abord les heures par mois et le taux horaire net.'); return; }
-    S_('Saisies');
-    if(r3.reprise) R('Source','mensualisation ci-dessus');
-    else{ if(st.c3.src) R('Contrat',st.c3.src); R('Heures par mois',coutF(r3.H)+' h'); R('Taux horaire net',coutF(coutNum(st.c3.taux))+' €'); R('Jours par mois',st.c3.j||'—'); R('Indemnité d’entretien par jour',st.c3.ent?coutF(coutNum(st.c3.ent)||0)+' €':'—'); R('Indemnité de repas par jour',st.c3.rep?coutF(coutNum(st.c3.rep)||0)+' €':'—'); }
-    S_('Résultats');
-    R('Salaire net',coutF(r3.sal)+' €'); R('Indemnité d’entretien',coutF(r3.ent)+' €'); R('Indemnités de repas',coutF(r3.rep)+' €'); R('Heures mensuelles',r3.hD+' h'+(r3.hD!==r3.H?' ('+coutF(r3.H)+')':''));
-    R('Coût horaire moyen',coutF(r3.cout)+' €',true);
-    const plafI=coutPlafondAu(coutAujourdhui());
-    if(coutDepasse(r3.cout,plafI)) apres+='<p style="color:#c0392b;font-weight:700">⚠ Au-dessus du plafond de '+coutF(plafI)+' € : au-delà, l’employeur paie des charges sociales.</p>';
-    apres+='<p style="font-size:11px;font-style:italic;color:#777">'+COUT_NOTE52+'</p>'+(coutProche(r3.cout)?coutGarde(true):'');
   } else {
     const R4=coutCalc4();
     titre='Coût horaire du mois';
