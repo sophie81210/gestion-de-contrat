@@ -172,6 +172,11 @@ window.fbSaveParamsPartages = async(data)=>{
       try{ await setDoc(doc(db,'partage','params'),{smic:data.smic},{merge:true}); }
       catch(eS){ return{ok:true,smicOk:false,errSmic:eS.message}; }
     }
+    // 07/12/2026 : coût horaire de référence (onglet Coût de l'Aide), écrit à part comme le SMIC.
+    if(data.coutRef){
+      try{ await setDoc(doc(db,'partage','params'),{coutRef:data.coutRef},{merge:true}); }
+      catch(eC){ return{ok:true,coutRefOk:false,errCoutRef:eC.message}; }
+    }
     return{ok:true};
   }catch(e){return{ok:false,err:e.message};}
 };
@@ -452,9 +457,10 @@ input[type=time].fi{width:auto;min-width:92px}
   <div id="pg-agenda" class="content" style="display:none"></div>
   <!-- 05/12/2026 : barre secondaire de l'Aide, demandée par Sophie le 05/12/2026 — « Plan » (l'ancienne page Aide) et « Impôts ». -->
   <div id="pg-aide" class="content" style="display:none">
-    <div class="det-tabs"><button class="det-tab on" id="aide-tab-plan" onclick="switchAideTab('plan')">Plan</button><button class="det-tab" id="aide-tab-impots" onclick="switchAideTab('impots')">Impôts</button></div>
+    <div class="det-tabs"><button class="det-tab on" id="aide-tab-plan" onclick="switchAideTab('plan')">Plan</button><button class="det-tab" id="aide-tab-impots" onclick="switchAideTab('impots')">Impôts</button><button class="det-tab" id="aide-tab-cout" onclick="switchAideTab('cout')">Coût</button></div>
     <div id="aide-plan"><iframe id="aide-frame" style="width:100%;height:calc(100vh - 175px);border:none" src="plan.html"></iframe></div>
     <div id="aide-impots" style="display:none"></div>
+    <div id="aide-cout" style="display:none"></div>
   </div>
 
   <div id="pg-form" class="content" style="display:none">
@@ -751,6 +757,11 @@ input[type=time].fi{width:auto;min-width:92px}
       <table id="tbl-smic" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
       <button class="btn bp" onclick="addParamRow('smic')" style="margin-top:4px">+ Ajouter</button>
     </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="ctitle">Coût horaire de référence et plafond</div>
+      <table id="tbl-coutref" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
+      <button class="btn bp" onclick="addParamRow('coutref')" style="margin-top:4px">+ Ajouter</button>
+    </div>
     <button class="btn" style="background:#2d6a4f;color:#fff;width:100%;padding:12px" onclick="saveParams()">Enregistrer les paramètres</button>
     <div class="card" style="margin-top:14px">
       <div class="ctitle">Contrôle des données figées</div>
@@ -819,6 +830,13 @@ const PARAMS_DEFAUT={
     {debut:'2026-06-01',valeur:12.31},
     {debut:'2026-12-01',valeur:12.51},
   ],
+  // 07/12/2026 : coût horaire de référence (Caf, complément de libre choix du mode de garde) : salaire net, entretien
+  // et repas par heure d'accueil — onglet Coût de l'Aide. Valeurs données par Sophie le 07/12/2026.
+  // plafond : coût horaire au-delà duquel l'employeur paie des charges sociales (donné par Sophie le 07/12/2026).
+  coutRef:[
+    {debut:'2025-09-01',valeur:4.85,plafond:8.00},
+    {debut:'2026-04-01',valeur:4.91,plafond:8.09},
+  ],
 };
 
 function renderParams(){
@@ -861,6 +879,17 @@ function renderParams(){
       <td><input class="fi" type="text" inputmode="decimal" value="${p.valeur??''}" placeholder="ex : 12.02" oninput="S.params.smic[${i}].valeur=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
       <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('smic',${i})">✕</button></td>
     </tr>`).join('');
+  // 07/12/2026 : coût horaire de référence (onglet Coût de l'Aide). Paramètres enregistrés avant cette date : liste par défaut.
+  if(!S.params.coutRef) S.params.coutRef=JSON.parse(JSON.stringify(PARAMS_DEFAUT.coutRef));
+  const tr=document.getElementById('tbl-coutref');
+  if(tr) tr.innerHTML=
+    '<tr style="font-size:12px;color:var(--tx2)"><th style="text-align:left;padding:4px">Date début</th><th style="padding:4px">Coût de référence</th><th style="padding:4px">Plafond</th><th></th></tr>'+
+    S.params.coutRef.map((p,i)=>`<tr>
+      <td><input class="fi" type="date" value="${p.debut}" oninput="S.params.coutRef[${i}].debut=this.value" style="width:130px"></td>
+      <td><input class="fi" type="text" inputmode="decimal" value="${p.valeur??''}" placeholder="ex : 4.91" oninput="S.params.coutRef[${i}].valeur=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
+      <td><input class="fi" type="text" inputmode="decimal" value="${p.plafond??''}" placeholder="ex : 8.09" oninput="S.params.coutRef[${i}].plafond=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
+      <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('coutref',${i})">✕</button></td>
+    </tr>`).join('');
 }
 
 function addParamRow(type){
@@ -869,6 +898,7 @@ function addParamRow(type){
   // passer inaperçue et de changer des taux sans le vouloir.
   if(type==='coeff') S.params.coefficients.push({debut:'',valeur:null});
   else if(type==='smic'){ if(!S.params.smic) S.params.smic=JSON.parse(JSON.stringify(PARAMS_DEFAUT.smic)); S.params.smic.push({debut:'',valeur:null}); }
+  else if(type==='coutref'){ if(!S.params.coutRef) S.params.coutRef=JSON.parse(JSON.stringify(PARAMS_DEFAUT.coutRef)); S.params.coutRef.push({debut:'',valeur:null,plafond:null}); }
   else S.params.indemEntretien.push({debut:'',parJour:null,parHeure:null});
   renderParams();
 }
@@ -877,12 +907,13 @@ function addParamRow(type){
 // dans une fenêtre au milieu de la page, avec la ligne concernée rappelée.
 function delParamRow(type,idx){
   if(!S.params) return;
-  const p=type==='coeff'?S.params.coefficients[idx]:type==='smic'?(S.params.smic||[])[idx]:S.params.indemEntretien[idx];
+  const p=type==='coeff'?S.params.coefficients[idx]:type==='smic'?(S.params.smic||[])[idx]:type==='coutref'?(S.params.coutRef||[])[idx]:S.params.indemEntretien[idx];
   if(!p) return;
   const dateTxt=p.debut?dateISOversTexte(p.debut):'sans date';
   const detail=type==='coeff'
     ?'Coefficient du '+dateTxt+' : '+p.valeur
     :type==='smic'?'SMIC horaire du '+dateTxt+' : '+p.valeur+' €'
+    :type==='coutref'?'Coût horaire de référence du '+dateTxt+' : '+p.valeur+' € (plafond '+(p.plafond??'—')+' €)'
     :'Indemnité d’entretien du '+dateTxt+' : '+p.parJour+' € par jour, '+p.parHeure+' € par heure';
   const m=document.createElement('div'); m.className='modal-wrap';
   m.innerHTML=`<div class="modal"><h3>Supprimer cette ligne ?</h3><p style="font-size:13px">${detail}</p>
@@ -895,6 +926,7 @@ function delParamRowConfirme(type,idx){
   if(!S.params) return;
   if(type==='coeff') S.params.coefficients.splice(idx,1);
   else if(type==='smic') (S.params.smic||[]).splice(idx,1);
+  else if(type==='coutref') (S.params.coutRef||[]).splice(idx,1);
   else S.params.indemEntretien.splice(idx,1);
   renderParams();
 }
@@ -917,6 +949,10 @@ function saveParams(){
       const an=parseInt((p.debut||'').split('-')[0]);
       if(!p.debut||!(an>=2000&&an<=2100)||!(p.valeur>0)) incompletes.push('SMIC, ligne '+(i+1));
     });
+    (S.params.coutRef||[]).forEach((p,i)=>{
+      const an=parseInt((p.debut||'').split('-')[0]);
+      if(!p.debut||!(an>=2000&&an<=2100)||!(p.valeur>0)||!(p.plafond>0)) incompletes.push('coût horaire de référence et plafond, ligne '+(i+1));
+    });
     if(incompletes.length){
       alerte('Ligne incomplète : '+incompletes.join(', ')+'.<br><br>Complétez la date et les montants, ou supprimez la ligne avec la croix.');
       return;
@@ -925,6 +961,7 @@ function saveParams(){
   S.params.coefficients.sort((a,b)=>a.debut.localeCompare(b.debut));
   S.params.indemEntretien.sort((a,b)=>a.debut.localeCompare(b.debut));
   if(S.params.smic) S.params.smic.sort((a,b)=>a.debut.localeCompare(b.debut));
+  if(S.params.coutRef) S.params.coutRef.sort((a,b)=>a.debut.localeCompare(b.debut));
   localStorage.setItem('cam_params',JSON.stringify(S.params));
   if(window.FB_USER&&window.fbSaveData){
     window.fbSaveData(window.FB_USER.uid,{contrats:[],params:S.params,congesAM:S.congesAM||{}})
@@ -934,8 +971,9 @@ function saveParams(){
   // en plus (jamais à la place) vers le document partagé, pour que les autres comptes voient ce
   // que l'admin vient d'enregistrer.
   if(window.fbSaveParamsPartages){
-    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien,smic:S.params.smic})
-      .then(r=>{ if(r&&r.smicOk===false) alerte('Le SMIC n’a pas pu être partagé avec les autres comptes ('+(r.errSmic||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.'); })
+    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien,smic:S.params.smic,coutRef:S.params.coutRef})
+      .then(r=>{ if(r&&r.smicOk===false) alerte('Le SMIC n’a pas pu être partagé avec les autres comptes ('+(r.errSmic||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.');
+        if(r&&r.coutRefOk===false) alerte('Le coût horaire de référence n’a pas pu être partagé avec les autres comptes ('+(r.errCoutRef||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.'); })
       .catch(e=>console.error('Save params partagés:',e));
   }
   toast('✓ Paramètres enregistrés');
@@ -1565,6 +1603,7 @@ else S.params=JSON.parse(localStorage.getItem('cam_params')||'null')||JSON.parse
            if(rp.data.coefficients) S.params.coefficients=rp.data.coefficients;
            if(rp.data.indemEntretien) S.params.indemEntretien=rp.data.indemEntretien;
            if(rp.data.smic) S.params.smic=rp.data.smic; // 05/12/2026 : SMIC (onglet Impôt)
+           if(rp.data.coutRef) S.params.coutRef=rp.data.coutRef; // 07/12/2026 : coût horaire de référence (onglet Coût)
          }
        }catch(e){ S._diagPartage='EXCEPTION: '+e.message; } // TEMPORAIRE, diagnostic
      } else { S._diagPartage='fonction absente'; }
@@ -2452,12 +2491,13 @@ function toggleToday(e, id){
 
 // 05/12/2026 : onglets de la barre secondaire de l'Aide (« Plan », « Impôts ») ; l'Aide s'ouvre toujours sur « Plan ».
 function switchAideTab(t){
-  ['plan','impots'].forEach(x=>{
+  ['plan','impots','cout'].forEach(x=>{
     const pan=document.getElementById('aide-'+x), bt=document.getElementById('aide-tab-'+x);
     if(pan) pan.style.display=(x===t)?'':'none';
     if(bt) bt.classList.toggle('on',x===t);
   });
   if(t==='impots') renderAideImpots();
+  if(t==='cout') renderAideCout(); // 07/12/2026 : onglet « Coût »
 }
 // 05/12/2026 : onglet « Impôts » de l'Aide (demandé par Sophie le 05/12/2026) — une tuile par année civile de paiement ;
 // dedans, deux boutons « selon le Code Général des Impôts » / « selon l'Urssaf-Pajemploi », aucun tableau affiché par
@@ -2570,6 +2610,474 @@ function toggleTuileAideImpot(annee,idT,prefixe){
   toggleTuileRegul(idT,prefixe);
   const el=document.getElementById(idT);
   S._aideImpotTuile=(el&&el.style.display!=='none')?annee:null;
+}
+
+// ══ AIDE › COÛT ══
+// 07/12/2026 : onglet « Coût » de l'Aide (demandé par Sophie le 07/12/2026) — quatre calculettes l'une sous l'autre.
+// Rien n'est enregistré : les saisies vivent le temps de la session (S._cout) et se perdent au rechargement ; un
+// bouton PDF par calculette garde une trace. Aucun calcul de paie n'est modifié.
+//  1. Mensualisation : heures mensuelles = somme (heures par semaine × semaines) ÷ 12, entières à l'heure la plus
+//     proche en gras, exactes entre parenthèses ; heures au-delà de 45 h par semaine majorées du taux saisi ;
+//     indemnités du mois = jours par semaine × semaines ÷ 12 × montant du jour. Entretien légal : le plus grand entre
+//     le forfait par jour et le taux horaire × heures de la journée (heures de la semaine ÷ jours), comme les
+//     feuilles ; négocié (par jour ou par heure) : jamais moins que le légal du jour.
+//  2. Taux horaire net qui garde le coût horaire au niveau du coût de référence (paramètre « coût horaire de
+//     référence ») une fois les indemnités déduites, avec les saisies de la mensualisation sauf le taux ; puis le
+//     même calcul pour un coût visé à ± x % du coût de référence. Taux arrondi au centime inférieur (ne pas dépasser).
+//  3. Coût horaire moyen = (salaire net + entretien + repas du mois) ÷ heures mensuelles ; saisie libre, reprise de
+//     la mensualisation, ou boutons des contrats en cours (version en vigueur aujourd'hui).
+//  4. Coût horaire du mois : même formule sur la déclaration du mois (carte « Déclaration Pajemploi ») de chaque
+//     contrat en cours : dernière feuille validée, mois en cours et mois suivant (décidé par Sophie le 07/12/2026 —
+//     le but est d'anticiper un dépassement). Feuilles non validées projetées comme dans l'estimation de l'onglet
+//     Rupture, sans rupture : jours prévus pas encore remplis faits aux heures prévues, avec tous les repas du contrat,
+//     congés payés versés compris ; copie de travail jamais enregistrée.
+//  Contrat sur 52 semaines : entretien et repas des calculettes 2 et 3 comptés sans 5 semaines de congés (demandé par
+//  Sophie le 07/12/2026, calcul approximatif : les fériés ne sont pas retirés).
+const coutNum=v=>{ const x=parseFloat(String(v??'').replace(',','.').trim()); return isNaN(x)?null:x; };
+const coutF=(x,d=2)=>(Math.round(x*Math.pow(10,d))/Math.pow(10,d)).toFixed(d).replace('.',',');
+const coutArr=x=>Math.round((x+1e-9)*100)/100;
+function coutAujourdhui(){ return dateToStr(new Date()); }
+function coutEtat(){
+  if(!S._cout) S._cout={tc:'52',lignes:[{h:'',j:'',n:'52'}],maj:'',taux:'',ieType:'legal',ieMontant:'',iePer:'jour',repas:'',pct:'',
+    reprise:true,c3:{h:'',taux:'',j:'',ent:'',rep:'',src:'',s52:false}};
+  return S._cout;
+}
+// Plafond du coût horaire en vigueur à une date (null si absent) ; dépassement jugé sur le coût arrondi au centime,
+// comme il est affiché (comparaison au coût horaire décidée par Sophie le 07/12/2026).
+function coutPlafondAu(dateStr){ const p=getParamAt('coutRef',dateStr); return p&&p.plafond>0?p.plafond:null; }
+const coutDepasse=(cout,plaf)=>plaf!==null&&cout!==null&&coutArr(cout)>plaf;
+function coutRefAujourdhui(){
+  const p=getParamAt('coutRef',coutAujourdhui());
+  return p&&p.valeur>0?p:null;
+}
+// Contrats en cours : ni archivés, ni clôturés, ni terminés (date de fin passée, dernière feuille pas validée).
+function coutContratsEnCours(){
+  const auj=coutAujourdhui();
+  return (S.contrats||[]).filter(c=>{
+    if(c.archive||estContratCloture(c)) return false;
+    const dF=getDateFinContrat(c);
+    return !(dF&&dateToStr(dF)<auj);
+  }).sort((a,b)=>(a.nom||'').localeCompare(b.nom||''));
+}
+function coutCalc1(){
+  const st=coutEtat();
+  const pIE=getParamAt('indemEntretien',coutAujourdhui());
+  const pj=pIE.parJour||2.65, ph=pIE.parHeure||0.425;
+  const ieM=coutNum(st.ieMontant);
+  let hAnn=0,hMajAnn=0,jAnn=0,W=0,entAnn=0;
+  st.lignes.forEach(l=>{
+    const h=coutNum(l.h)||0, j=coutNum(l.j)||0, n=coutNum(l.n)||0;
+    if(!(h>0&&j>0&&n>0)) return;
+    hAnn+=h*n; hMajAnn+=Math.max(0,h-45)*n; jAnn+=j*n; W+=n;
+    const hj=h/j, legal=Math.max(pj,ph*hj);
+    let jour=legal;
+    if(st.ieType==='nego'&&ieM>0) jour=Math.max(st.iePer==='heure'?ieM*hj:ieM,legal);
+    entAnn+=jour*j*n;
+  });
+  const H=hAnn/12, HMaj=hMajAnn/12, J=jAnn/12;
+  const maj=coutNum(st.maj)||0, taux=coutNum(st.taux);
+  const hPay=(H-HMaj)+HMaj*(1+maj/100);
+  const ent=coutArr(entAnn/12), rep=coutArr((coutNum(st.repas)||0)*J);
+  const sal=(taux>0&&H>0)?coutArr(taux*hPay):null;
+  // Contrat sur 52 semaines : pas d'indemnités pendant les 5 semaines de congés (calculettes 2 et 3).
+  const k52=(st.tc==='52'&&W>5)?(W-5)/W:1;
+  const entC=coutArr(entAnn/12*k52), repC=coutArr((coutNum(st.repas)||0)*J*k52);
+  let avert='';
+  if(W>0&&st.tc==='52'&&Math.abs(W-52)>1e-9) avert='Un contrat sur 52 semaines doit totaliser 52 semaines (ici '+coutF(W,W%1?2:0)+').';
+  if(W>0&&st.tc==='46'&&W>46) avert='Un contrat sur 46 semaines ou moins ne peut pas dépasser 46 semaines (ici '+coutF(W,W%1?2:0)+').';
+  return {ok:H>0,H,HMaj,J,W,hPay,maj,taux,ent,rep,sal,avert,k52,entC,repC};
+}
+function coutCalc2(r1){
+  const ref=coutRefAujourdhui();
+  if(!r1.ok||!ref) return {ref,ok:false};
+  const tauxPour=cible=>Math.floor(((cible*r1.H-r1.entC-r1.repC)/r1.hPay)*100+1e-6)/100;
+  const pct=coutNum(coutEtat().pct);
+  const cible2=pct!==null?ref.valeur*(1+pct/100):null;
+  return {ref,ok:true,indemH:(r1.entC+r1.repC)/r1.H,t1:tauxPour(ref.valeur),pct,cible2,t2:cible2!==null?tauxPour(cible2):null};
+}
+function coutCalc3(r1){
+  const st=coutEtat();
+  if(st.reprise){
+    if(!(r1.ok&&r1.sal!==null)) return {ok:false,reprise:true};
+    return {ok:true,reprise:true,H:r1.H,sal:r1.sal,ent:r1.entC,rep:r1.repC,cout:(r1.sal+r1.entC+r1.repC)/r1.H,s52:r1.k52<1};
+  }
+  const c3=st.c3, H=coutNum(c3.h), t=coutNum(c3.taux), J=coutNum(c3.j)||0;
+  if(!(H>0&&t>0)) return {ok:false,reprise:false};
+  const sal=coutArr(H*t), ent=coutArr((coutNum(c3.ent)||0)*J), rep=coutArr((coutNum(c3.rep)||0)*J);
+  return {ok:true,reprise:false,H,J,sal,ent,rep,cout:(sal+ent+rep)/H,s52:!!c3.s52};
+}
+// Données d'un contrat en cours pour la 3e calculette : version en vigueur aujourd'hui.
+function coutDonneesContrat(c){
+  const v=getVersionActive(c);
+  const H=parseFloat(v.hMensu)||0, taux=parseFloat(v.txNet)||0;
+  let J=parseFloat(v.nbJoursMois)||0;
+  // Jours par mois non enregistrés (0) : même calcul que le formulaire du contrat (jours par semaine × semaines ÷ 12).
+  if(!(J>0)){
+    if(v.th==='fixe'&&Array.isArray(v.joursFixe)){
+      const nbJ=v.joursFixe.filter(x=>x&&x.d&&x.f).length;
+      J=parseFloat((nbJ*getNbSemReel(v,c)/12).toFixed(1));
+    } else if(v.th==='sem'&&Array.isArray(v.semTypes)){
+      J=Math.round(v.semTypes.reduce((t,st)=>t+(st.jours||[]).filter(x=>x&&x.d&&x.f).length*(parseFloat(st.nb)||0),0)/12);
+    } else if(v.th==='plan'&&v.planType==='var'&&Array.isArray(v.planVar)){
+      J=Math.round(v.planVar.reduce((t,x)=>t+(parseFloat(x.j)||0)*(parseFloat(x.s)||0),0)/12);
+    } else if(v.th==='plan'&&v.jMaxMin){
+      J=Math.round(parseFloat(v.jMaxMin)*getNbSemReel(v,c)/12);
+    }
+  }
+  // Contrat sur 52 semaines : jours par mois sans les 5 semaines de congés (heure par jour inchangée).
+  const s52=(v.tc||c.tc)==='52';
+  const hj=J>0?H/J:0;
+  if(s52) J=parseFloat((J*47/52).toFixed(1));
+  const pIE=getParamAt('indemEntretien',coutAujourdhui());
+  const legal=Math.max(pIE.parJour||2.65,(pIE.parHeure||0.425)*hj);
+  const src=getCibleEditionDirecte(c);
+  const type=src.indemType||c.indemType, mont=src.indemType?src.indemMontant:c.indemMontant, per=src.indemType?src.indemPer:c.indemPer;
+  let ent=legal;
+  if(type==='nego'&&mont) ent=Math.max(per==='journalier'?mont:mont*hj,legal);
+  const rep=(c.repas||[]).reduce((t,x)=>t+(parseFloat(x)||0),0);
+  return {H,taux,J,ent:coutArr(ent),rep:coutArr(rep),s52};
+}
+function coutDepuisContrat(id){
+  const c=(S.contrats||[]).find(x=>x.id==id); if(!c) return;
+  const d=coutDonneesContrat(c), st=coutEtat();
+  st.reprise=false;
+  st.c3={h:String(d.H),taux:String(d.taux),j:String(d.J),ent:String(d.ent),rep:String(d.rep),src:c.nom||'',s52:d.s52};
+  renderAideCout();
+}
+// 4e calculette : dernière feuille validée, mois en cours et mois suivant de chaque contrat en cours.
+function coutMoisDecale(key,n){ const [a,m]=key.split('-').map(Number); const d=new Date(a,m-1+n,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+function coutLibMois(key){ return MOIS[parseInt(key.slice(5,7))-1]+' '+key.slice(0,4); }
+// Feuille projetée : jours prévus sans heures réelles comptés comme faits aux heures prévues (demandé par Sophie le
+// 07/12/2026), avec tous les repas notés au contrat (demandé par Sophie le 07/12/2026).
+function coutPreparerFeuille(c,f){
+  const repasC=(c.repas||[]).map(x=>(parseFloat(x)||0)>0);
+  (f.jours||[]).forEach(j=>{
+    if(!j||!j.date||(j.heureDebReel&&j.heureFinReel)) return;
+    if((j.statut||getStatutPrevu(c,j))!=='prevu') return;
+    if(j.heureDebPrev&&j.heureFinPrev){
+      j.heureDebReel=j.heureDebPrev; j.heureFinReel=j.heureFinPrev;
+      if(repasC.some(x=>x)) j.repas=repasC.slice();
+    }
+  });
+}
+function coutLireMois(c,key,valide){
+  const L=lectureDeclarationFiche(c,key);
+  const sal=parseFloat(L.sortie.salaireNet||0), ent=coutArr(L.sommeP('indemEntretienTotal')), rep=coutArr(L.sommeP('indemRepasTotal'));
+  const h=parseFloat(L.sortie.hNorm||0)+parseFloat(L.sortie.hComp||0)+parseFloat(L.sortie.hSup||0);
+  if(!(h>0||sal>0)) return null; // rien à déclarer ce mois : pas de ligne
+  return {nom:c.nom||'',key,valide,sal,ent,rep,h,joursCg:parseFloat(L.sortie.joursCg||0),cout:h>0?(sal+ent+rep)/h:null};
+}
+// Projection des feuilles non validées de tous les contrats en cours ensemble, mois par mois, sur une copie de travail :
+// même déroulé que preparerFeuillesProjeteesCalcul (estimation de l'onglet Rupture) mais sans rupture, et la mise à jour
+// des congés (qui traite tous les contrats d'un coup) faite une fois par mois au lieu d'une fois par contrat et par mois.
+// lire() est appelée pendant que la copie est en place ; x.cP = copie du contrat. Rien n'est enregistré.
+function coutProjeterTous(plan,lire){
+  const reels=S.contrats;
+  const copies=typeof structuredClone==='function'?structuredClone(reels):JSON.parse(JSON.stringify(reels));
+  plan.forEach(x=>{ x.cP=copies.find(y=>y.id==x.c.id); });
+  const lsP=typeof localStorage!=='undefined'?localStorage:null;
+  const cibleSetItem=lsP?((typeof Storage!=='undefined'&&lsP instanceof Storage)?Storage.prototype:lsP):null;
+  const setItemReel=cibleSetItem&&cibleSetItem.setItem;
+  if(setItemReel) cibleSetItem.setItem=function(k,v){ if(k==='cam_c') return; return setItemReel.call(this,k,v); };
+  S.contrats=copies;
+  try{
+    const tousMois=[...new Set(plan.flatMap(x=>x.mois))].sort();
+    plan.forEach(x=>{ if(!x.cP) return; delete x.cP._ruptureTemp; delete x.cP._dateFinContratCache; x.cP.fiches=x.cP.fiches||{};
+      const finP=x.aLire[x.aLire.length-1];
+      Object.keys(x.cP.fiches).forEach(k=>{ if(k>finP&&!x.cP.fiches[k].valide) delete x.cP.fiches[k]; }); });
+    const anneesDejaMaj=new Set();
+    const majCongesCopie=(anneeAm,moisRestants)=>{
+      if(!(S.congesAM&&S.congesAM[anneeAm])) return;
+      if(!moisRestants.some(k=>k>=anneeAm+'-05'&&k<=(anneeAm+1)+'-04')) return;
+      effacerCochesSemainesCongesAM(); majFichesCgAmPasse(anneeAm,false);
+      if(!anneesDejaMaj.has(anneeAm)){ majFichesCgAmPasse(anneeAm,false); anneesDejaMaj.add(anneeAm); }
+    };
+    tousMois.forEach((k,iM)=>{
+      const ceMois=plan.filter(x=>x.cP&&x.mois.includes(k));
+      ceMois.forEach(x=>{
+        const cP=x.cP;
+        if(!cP.fiches[k]) cP.fiches[k]=creerFiche(cP,+k.slice(0,4),+k.slice(5,7)-1);
+        const f=cP.fiches[k];
+        delete f._recapCache; delete f._recapCacheAvant; delete f._recapCacheApres;
+        synchroniserJoursFiche(cP,k,f);
+        coutPreparerFeuille(cP,f);
+      });
+      const anneeAm=getAnneeAmPourDate(k), moisRestants=tousMois.slice(iM);
+      majCongesCopie(anneeAm,moisRestants); majCongesCopie(anneeAm+1,moisRestants);
+      ceMois.forEach(x=>{
+        const f=x.cP.fiches[k];
+        f.valide=true; f.complete=true;
+        f._anticipeActifSauvegarde=f.anticipeActif||false;
+        calcCongesContrat(x.cP);
+      });
+    });
+    plan.forEach(x=>{ if(!x.cP) return; Object.values(x.cP.fiches).forEach(f=>{ delete f._recapCache; delete f._recapCacheAvant; delete f._recapCacheApres; }); calcCongesContrat(x.cP); });
+    lire();
+  } finally{ S.contrats=reels; if(setItemReel) cibleSetItem.setItem=setItemReel; }
+}
+let _coutCache4=null;
+function coutCle4(){ return coutAujourdhui().slice(0,7)+'|'+JSON.stringify({c:S.contrats,a:S.congesAM,p:S.params},(k,v)=>(k&&k[0]==='_')?undefined:v); }
+function coutCalc4(){
+  const cur=coutAujourdhui().slice(0,7), suiv=coutMoisDecale(cur,1), limite=coutMoisDecale(cur,-3);
+  const cle=coutCle4();
+  if(_coutCache4&&_coutCache4.cle===cle) return _coutCache4.res;
+  const res={cur,suiv,derniere:[],courant:[],suivant:[]};
+  const plan=[];
+  coutContratsEnCours().forEach(c=>{
+    try{
+      const fiches=c.fiches||{};
+      const estV=k=>!!(fiches[k]&&fiches[k].valide);
+      const valides=Object.keys(fiches).filter(estV).sort();
+      const dern=valides.filter(k=>k<cur).pop();
+      if(dern){ const l=coutLireMois(c,dern,true); if(l) res.derniere.push(l); }
+      const dF=getDateFinContrat(c), finK=dF?dateToStr(dF).slice(0,7):suiv;
+      const aLire=[cur,suiv].filter(k=>(!c.dateDeb||c.dateDeb.slice(0,7)<=k)&&k<=finK);
+      if(!aLire.length) return;
+      // Mois à projeter : feuilles non validées depuis le mois qui suit la dernière feuille validée (au plus 3 mois
+      // avant le mois en cours) jusqu'au dernier mois lu.
+      const dernV=valides[valides.length-1];
+      let debut=dernV?coutMoisDecale(dernV,1):(c.dateDeb||cur).slice(0,7);
+      if(debut<limite) debut=limite;
+      const premNonV=aLire.find(k=>!estV(k));
+      if(premNonV&&debut>premNonV) debut=premNonV;
+      const mois=[];
+      if(premNonV) for(let k=debut;k<=aLire[aLire.length-1];k=coutMoisDecale(k,1)) if(!estV(k)&&(!c.dateDeb||c.dateDeb.slice(0,7)<=k)) mois.push(k);
+      plan.push({c,aLire,mois,valideReel:aLire.map(estV)});
+    }catch(e){ console.error('Coût du mois — contrat '+c.id,e); }
+  });
+  const lirePlan=x=>x.aLire.forEach((k,i)=>{
+    try{ const l=coutLireMois(x.cP||x.c,k,x.valideReel[i]); if(l) (k===cur?res.courant:res.suivant).push(l); }
+    catch(e){ console.error('Coût du mois — contrat '+x.c.id,e); }
+  });
+  if(!plan.some(x=>x.mois.length)) plan.forEach(lirePlan);
+  else coutProjeterTous(plan,()=>plan.forEach(lirePlan));
+  res.courant.sort((a,b)=>a.nom.localeCompare(b.nom)); res.suivant.sort((a,b)=>a.nom.localeCompare(b.nom));
+  _coutCache4={cle,res};
+  return res;
+}
+// Tableau de la 4e calculette (écran ou impression).
+function coutTableau4(L,avecMois,impr){
+  const th=impr?'style="text-align:right"':'style="padding:6px 3px;font-size:11px;text-align:right"';
+  const td=impr?'padding:6px 8px;border-bottom:1px solid #eee;text-align:right':'padding:6px 3px;font-size:12px;text-align:right;white-space:nowrap';
+  const sous=t=>impr?` <span style="font-size:11px;color:#777">(${t})</span>`:`<div style="font-size:10px;color:var(--tx2)">${t}</div>`;
+  const lignes=L.map(l=>{
+    const det=[avecMois?coutLibMois(l.key):'',l.valide?'feuille validée':'prévisionnel',l.joursCg>0?'congés payés compris':''].filter(Boolean).join(', ');
+    return `<tr${impr?'':' style="border-bottom:1px solid var(--mb)"'}><td style="${impr?'padding:6px 8px;border-bottom:1px solid #eee':'padding:6px 3px;font-size:12px;text-align:left'}">${l.nom}${sous(det)}</td>
+      <td style="${td}">${coutF(l.sal)} €</td><td style="${td}">${coutF(l.ent)} €</td><td style="${td}">${coutF(l.rep)} €</td><td style="${td}">${coutF(l.h)}</td>
+      <td style="${td};font-weight:700${coutDepasse(l.cout,coutPlafondAu(l.key+'-01'))?(impr?';color:#c0392b':';color:var(--al)'):(impr?'':';color:var(--m)')}">${l.cout!==null?coutF(l.cout)+' €':'—'}</td></tr>`;
+  }).join('');
+  return `${impr?'':'<div style="overflow-x:auto">'}<table style="width:100%;border-collapse:collapse"><thead><tr${impr?'':' style="background:var(--mp)"'}><th style="${impr?'text-align:left':'padding:6px 3px;text-align:left;font-size:11px'}">Contrat</th><th ${th}>Salaire net</th><th ${th}>Entretien</th><th ${th}>Repas</th><th ${th}>Heures</th><th ${th}>Coût horaire</th></tr></thead><tbody>${lignes}</tbody></table>${impr?'':'</div>'}`;
+}
+const COUT_NOTE4='Déclaration du mois (carte « Déclaration Pajemploi ») : heures normales, complémentaires et supplémentaires, congés payés versés compris. Prévisionnel : feuille pas encore validée, les jours pas encore remplis sont comptés comme faits selon le prévu, avec les repas notés au contrat. En rouge : coût horaire au-dessus du plafond du mois (au-delà, l’employeur paie des charges sociales).';
+function coutSections4(R){
+  return [{titre:'Dernière feuille validée',L:R.derniere,avecMois:true},
+    {titre:coutLibMois(R.cur)+' (mois en cours)',L:R.courant,avecMois:false},
+    {titre:coutLibMois(R.suiv)+' (mois suivant)',L:R.suivant,avecMois:false}];
+}
+function renderAideCout(){
+  const cont=document.getElementById('aide-cout');
+  if(!cont) return;
+  const st=coutEtat();
+  const lab='font-size:12px;color:var(--tx2);display:block;margin-bottom:3px';
+  const inp=(val,on,w,ph)=>`<input class="fi" type="text" inputmode="decimal" value="${val??''}" placeholder="${ph||''}" oninput="${on}" style="width:${w||80}px;font-size:13px;padding:5px">`;
+  const titre=(t,n)=>`<div class="ctitle" style="display:flex;justify-content:space-between;align-items:center"><span>${t}</span><button class="btn bs bsm" onclick="imprimerCout(${n})">🖨️ PDF</button></div>`;
+  const lignes=st.lignes.map((l,i)=>`<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px">
+      <div><span style="${lab}">Heures par semaine</span>${inp(l.h,`coutSetLigne(${i},'h',this.value)`,80,'ex : 40')}</div>
+      <div><span style="${lab}">Jours par semaine (max)</span>${inp(l.j,`coutSetLigne(${i},'j',this.value)`,80,'ex : 4')}</div>
+      <div><span style="${lab}">Nombre de semaines</span>${inp(l.n,`coutSetLigne(${i},'n',this.value)`,80,'ex : 46')}</div>
+      ${st.lignes.length>1?`<button class="btn bd bsm" onclick="coutSupprLigne(${i})" title="Retirer ce type de semaines">✕</button>`:''}
+    </div>`).join('');
+  const contrats=coutContratsEnCours().filter(c=>c.tc!=='occ'&&parseFloat(getVersionActive(c).hMensu)>0);
+  const c3=st.c3;
+  let html=`<div class="card" style="margin-bottom:10px">
+    ${titre('Mensualisation',1)}
+    <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:10px">
+      <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="cout-tc" ${st.tc==='52'?'checked':''} onchange="coutTc('52')"> Contrat sur 52 semaines</label>
+      <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="cout-tc" ${st.tc==='46'?'checked':''} onchange="coutTc('46')"> Contrat sur 46 semaines ou moins</label>
+    </div>
+    ${lignes}
+    <button class="btn bs bsm" onclick="coutAjoutLigne()" style="margin-bottom:10px">+ Ajouter un autre type de semaines</button>
+    <div style="margin-bottom:10px"><span style="${lab}">Majoration des heures au-delà de 45 h par semaine (%)</span>${inp(st.maj,`coutSet('maj',this.value)`,80,'ex : 10')}</div>
+    <div id="cout-r1-h" style="margin-bottom:12px"></div>
+    <div style="margin-bottom:10px"><span style="${lab}">Taux horaire net (€)</span>${inp(st.taux,`coutSet('taux',this.value)`,80,'ex : 4,00')}</div>
+    <div style="margin-bottom:10px;font-size:13px">
+      <span style="${lab}">Indemnité d'entretien</span>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+        <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="cout-ie" ${st.ieType==='legal'?'checked':''} onchange="coutIe('legal')"> Légale</label>
+        <label style="display:flex;align-items:center;gap:5px"><input type="radio" name="cout-ie" ${st.ieType==='nego'?'checked':''} onchange="coutIe('nego')"> Négociée</label>
+        ${st.ieType==='nego'?`<span style="display:flex;align-items:center;gap:5px">${inp(st.ieMontant,`coutSet('ieMontant',this.value)`,70,'€')}
+          <select class="fi" onchange="coutSet('iePer',this.value)" style="width:auto;font-size:13px;padding:5px"><option value="jour" ${st.iePer==='jour'?'selected':''}>par jour</option><option value="heure" ${st.iePer==='heure'?'selected':''}>par heure</option></select></span>`:''}
+      </div>
+    </div>
+    <div style="margin-bottom:10px"><span style="${lab}">Indemnité de repas par jour (€)</span>${inp(st.repas,`coutSet('repas',this.value)`,80,'ex : 3,50')}</div>
+    <div id="cout-r1"></div>
+  </div>
+  <div class="card" style="margin-bottom:10px">
+    ${titre('Taux horaire au coût de référence',2)}
+    <div style="font-size:12px;color:var(--tx2);margin-bottom:8px;line-height:1.5">Avec les semaines, l'entretien et les repas de la mensualisation ci-dessus (sans son taux horaire) : le taux horaire net le plus haut pour que le coût horaire ne dépasse pas le coût horaire de référence.</div>
+    <div id="cout-r2"></div>
+    <div style="margin:10px 0"><span style="${lab}">Écart voulu avec le coût de référence (%) — par exemple 10 pour 10 % de plus, -10 pour 10 % de moins</span>${inp(st.pct,`coutSet('pct',this.value)`,80,'ex : 10')}</div>
+    <div id="cout-r2b"></div>
+  </div>
+  <div class="card" style="margin-bottom:10px">
+    ${titre('Coût horaire moyen',3)}
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px"><input type="checkbox" ${st.reprise?'checked':''} onchange="coutReprise(this.checked)"> Reprendre les informations de la mensualisation ci-dessus</label>
+    ${st.reprise?'':`${contrats.length?`<div style="${lab}">Remplir avec un contrat en cours :</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${contrats.map(c=>`<button class="btn ${c3.src===(c.nom||'')?'bp':'bs'} bsm" onclick="coutDepuisContrat(${c.id})">${c.nom||''}</button>`).join('')}</div>`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div><span style="${lab}">Heures par mois</span>${inp(c3.h,`coutSet3('h',this.value)`,80,'ex : 140')}</div>
+      <div><span style="${lab}">Taux horaire net (€)</span>${inp(c3.taux,`coutSet3('taux',this.value)`,80,'ex : 4,00')}</div>
+      <div><span style="${lab}">Jours par mois</span>${inp(c3.j,`coutSet3('j',this.value)`,80,'ex : 14')}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div><span style="${lab}">Indemnité d'entretien par jour (€)</span>${inp(c3.ent,`coutSet3('ent',this.value)`,80,'ex : 4,25')}</div>
+      <div><span style="${lab}">Indemnité de repas par jour (€)</span>${inp(c3.rep,`coutSet3('rep',this.value)`,80,'ex : 3,50')}</div>
+    </div>`}
+    <div id="cout-r3"></div>
+  </div>
+  <div class="card" style="margin-bottom:10px">
+    ${titre('Coût horaire du mois',4)}
+    <div id="cout-r4"></div>
+  </div>`;
+  cont.innerHTML=html;
+  majCout();
+  majCout4();
+}
+const COUT_NOTE52='Contrat sur 52 semaines : entretien et repas comptés sans les 5 semaines de congés (calcul approximatif, jours fériés non retirés).';
+function majCout(){
+  const r1=coutCalc1(), r2=coutCalc2(r1), r3=coutCalc3(r1);
+  const ligne=(lib,val,gras)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 2px;font-size:13px;${gras?'font-weight:700;color:var(--m)':''}"><span>${lib}</span><span style="white-space:nowrap">${val}</span></div>`;
+  const note=t=>`<div style="font-size:11px;font-style:italic;color:var(--tx2);padding:0 2px 4px">${t}</div>`;
+  const vide=t=>`<div style="font-size:12px;color:var(--tx3);font-style:italic">${t}</div>`;
+  const set=(id,h)=>{ const el=document.getElementById(id); if(el) el.innerHTML=h; };
+  // 1. Mensualisation
+  set('cout-r1-h',r1.ok?`<div style="background:var(--mp);border-radius:var(--rs);padding:8px 10px">
+      ${ligne('Heures mensuelles <i style="font-weight:400">('+coutF(r1.H)+')</i>',Math.round(r1.H)+' h',true)}
+      ${r1.HMaj>0?note('dont '+coutF(r1.HMaj)+' h au-delà de 45 h par semaine'+(r1.maj?', majorées de '+coutF(r1.maj,r1.maj%1?2:0)+' %':', sans majoration saisie')):''}
+      ${ligne('Jours par mois <i style="font-weight:400">('+coutF(r1.J)+')</i>',Math.round(r1.J)+' j')}
+      ${r1.avert?`<div style="font-size:12px;color:var(--al);margin-top:4px">⚠ ${r1.avert}</div>`:''}
+    </div>`:vide('Indiquez les heures, les jours et le nombre de semaines.'));
+  set('cout-r1',r1.ok?`<div style="border-top:2px solid var(--mb);padding-top:6px">
+      ${r1.sal!==null?ligne('Salaire net mensuel',coutF(r1.sal)+' €'):''}
+      ${ligne('Indemnité d’entretien par mois',coutF(r1.ent)+' €')}
+      ${ligne('Indemnités de repas par mois',coutF(r1.rep)+' €')}
+      ${r1.sal!==null?ligne('Total par mois',coutF(r1.sal+r1.ent+r1.rep)+' €',true):''}
+      ${note('Indemnités calculées sur la moyenne des jours par mois ; le montant réel dépend des jours de présence.')}
+    </div>`:'');
+  // 2. Taux au coût de référence
+  if(!r2.ref) set('cout-r2',vide('Aucun coût horaire de référence en vigueur dans les paramètres.'));
+  else if(!r2.ok) set('cout-r2',vide('Coût horaire de référence en vigueur : '+coutF(r2.ref.valeur)+' € (depuis le '+dateISOversTexte(r2.ref.debut)+'). Remplissez la mensualisation ci-dessus.'));
+  else set('cout-r2',`${ligne('Coût horaire de référence (depuis le '+dateISOversTexte(r2.ref.debut)+')',coutF(r2.ref.valeur)+' €')}
+      ${ligne('Indemnités d’entretien et de repas par heure','− '+coutF(r2.indemH)+' €')}
+      ${r2.t1>0?ligne('Taux horaire net maximum',coutF(r2.t1)+' €',true):`<div style="font-size:12px;color:var(--al)">⚠ Les indemnités dépassent déjà le coût de référence.</div>`}
+      ${r1.HMaj>0?note('Les heures au-delà de 45 h par semaine sont comptées avec leur majoration.'):''}
+      ${r1.k52<1?note(COUT_NOTE52):''}`);
+  set('cout-r2b',(r2.ok&&r2.t2!==null)?`${ligne('Coût horaire visé ('+(r2.pct>0?'+':'')+coutF(r2.pct,r2.pct%1?2:0)+' %)',coutF(r2.cible2)+' €')}
+      ${r2.t2>0?ligne('Taux horaire net',coutF(r2.t2)+' €',true):`<div style="font-size:12px;color:var(--al)">⚠ Les indemnités dépassent ce coût horaire.</div>`}
+      ${coutDepasse(r2.cible2,coutPlafondAu(coutAujourdhui()))?`<div style="font-size:12px;color:var(--al)">⚠ Ce coût horaire dépasse le plafond de ${coutF(coutPlafondAu(coutAujourdhui()))} € : au-delà, l'employeur paie des charges sociales.</div>`:''}`:'');
+  // 3. Coût horaire moyen
+  const ref=coutRefAujourdhui(), plaf3=coutPlafondAu(coutAujourdhui());
+  if(!r3.ok) set('cout-r3',vide(r3.reprise?'Remplissez la mensualisation ci-dessus, taux horaire compris.':'Indiquez au moins les heures par mois et le taux horaire net.'));
+  else set('cout-r3',`<div style="border-top:2px solid var(--mb);padding-top:6px">
+      ${ligne('Salaire net',coutF(r3.sal)+' €')}
+      ${ligne('Indemnité d’entretien',coutF(r3.ent)+' €')}
+      ${ligne('Indemnités de repas',coutF(r3.rep)+' €')}
+      ${ligne('Heures mensuelles',coutF(r3.H)+' h')}
+      ${coutDepasse(r3.cout,plaf3)?`<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 2px;font-size:13px;font-weight:700;color:var(--al)"><span>Coût horaire moyen</span><span style="white-space:nowrap">${coutF(r3.cout)} €</span></div>
+        <div style="font-size:12px;color:var(--al);padding:0 2px 4px">⚠ Au-dessus du plafond de ${coutF(plaf3)} € : au-delà, l'employeur paie des charges sociales.</div>`:ligne('Coût horaire moyen',coutF(r3.cout)+' €',true)}
+      ${r3.s52?note(COUT_NOTE52):''}
+      ${ref?note('Coût horaire de référence en vigueur : '+coutF(ref.valeur)+' €'+(plaf3!==null?' ; plafond : '+coutF(plaf3)+' €':'')):''}
+    </div>`);
+}
+function majCout4(lancer){
+  const el=document.getElementById('cout-r4'); if(!el) return;
+  const afficher=()=>{
+    const R=coutCalc4();
+    el.innerHTML=coutSections4(R).map(x=>`<div style="font-size:13px;font-weight:700;color:var(--m);margin:10px 0 4px">${x.titre}</div>`+
+      (x.L.length?coutTableau4(x.L,x.avecMois,false):`<div style="font-size:12px;color:var(--tx3);font-style:italic">Aucun contrat.</div>`)).join('')+
+      `<div style="font-size:11px;font-style:italic;color:var(--tx2);margin-top:6px">${COUT_NOTE4}</div>`;
+  };
+  // Calcul de quelques secondes : lancé par un bouton (proposé par Sophie le 07/12/2026), gardé tant que les données
+  // ne changent pas.
+  if(_coutCache4&&_coutCache4.cle===coutCle4()) return afficher();
+  if(!lancer){ el.innerHTML=`<button class="btn bp bsm" onclick="majCout4(true)">Calculer pour les contrats en cours</button><div style="font-size:11px;font-style:italic;color:var(--tx2);margin-top:4px">Dernière feuille validée, mois en cours et mois suivant — le calcul prend quelques secondes.</div>`; return; }
+  el.innerHTML='<div style="font-size:12px;color:var(--tx3);font-style:italic">Calcul en cours...</div>';
+  setTimeout(afficher,30);
+}
+function coutSet(champ,val){ coutEtat()[champ]=val; if(champ==='iePer') return majCout(); majCout(); }
+function coutSet3(champ,val){ const st=coutEtat(); st.c3[champ]=val; st.c3.src=''; st.c3.s52=false; majCout(); }
+function coutSetLigne(i,champ,val){ const st=coutEtat(); if(st.lignes[i]) st.lignes[i][champ]=val; majCout(); }
+function coutAjoutLigne(){ coutEtat().lignes.push({h:'',j:'',n:''}); renderAideCout(); }
+function coutSupprLigne(i){ const st=coutEtat(); st.lignes.splice(i,1); if(!st.lignes.length) st.lignes.push({h:'',j:'',n:''}); renderAideCout(); }
+function coutTc(tc){
+  const st=coutEtat(); st.tc=tc;
+  if(st.lignes.length===1){ if(tc==='46'&&st.lignes[0].n==='52') st.lignes[0].n=''; if(tc==='52'&&!st.lignes[0].n) st.lignes[0].n='52'; }
+  renderAideCout();
+}
+function coutIe(t){ coutEtat().ieType=t; renderAideCout(); }
+function coutReprise(v){ coutEtat().reprise=v; renderAideCout(); }
+// Impression d'une calculette : saisies et résultats.
+function imprimerCout(n){
+  const st=coutEtat(), r1=coutCalc1();
+  const rows=[], R=(lib,val,gras)=>rows.push(`<tr><td style="padding:5px 8px;${gras?'font-weight:700':''}">${lib}</td><td style="padding:5px 8px;text-align:right;${gras?'font-weight:700':''}">${val}</td></tr>`);
+  const S_=t=>rows.push(`<tr><td colspan="2" style="padding:10px 8px 4px;font-weight:700;color:#6B4C3B;border-bottom:1px solid #ddd">${t}</td></tr>`);
+  const saisies1=avecTaux=>{
+    S_('Saisies');
+    R('Type de contrat',st.tc==='52'?'52 semaines':'46 semaines ou moins');
+    st.lignes.forEach(l=>{ if(coutNum(l.h)>0) R('Semaines','  '+(l.h||'—')+' h par semaine, '+(l.j||'—')+' jours, '+(l.n||'—')+' semaines'); });
+    if(coutNum(st.maj)) R('Majoration au-delà de 45 h',st.maj+' %');
+    if(avecTaux) R('Taux horaire net',st.taux?coutF(coutNum(st.taux))+' €':'—');
+    R('Indemnité d’entretien',st.ieType==='legal'?'légale':'négociée : '+(st.ieMontant||'—')+' € par '+(st.iePer==='heure'?'heure':'jour'));
+    R('Indemnité de repas par jour',st.repas?coutF(coutNum(st.repas)||0)+' €':'—');
+  };
+  let titre='', apres='';
+  if(n===1){
+    titre='Mensualisation'; saisies1(true);
+    if(!r1.ok){ alerte('Indiquez d’abord les heures, les jours et le nombre de semaines.'); return; }
+    S_('Résultats');
+    R('Heures mensuelles',Math.round(r1.H)+' h ('+coutF(r1.H)+')',true);
+    if(r1.HMaj>0) R('dont au-delà de 45 h par semaine',coutF(r1.HMaj)+' h');
+    R('Jours par mois',Math.round(r1.J)+' j ('+coutF(r1.J)+')');
+    if(r1.sal!==null) R('Salaire net mensuel',coutF(r1.sal)+' €');
+    R('Indemnité d’entretien par mois',coutF(r1.ent)+' €'); R('Indemnités de repas par mois',coutF(r1.rep)+' €');
+    if(r1.sal!==null) R('Total par mois',coutF(r1.sal+r1.ent+r1.rep)+' €',true);
+    if(r1.avert) apres+='<p style="color:#a05a00">⚠ '+r1.avert+'</p>';
+    apres+='<p style="font-size:11px;font-style:italic;color:#777">Indemnités calculées sur la moyenne des jours par mois ; le montant réel dépend des jours de présence.</p>';
+  } else if(n===2){
+    titre='Taux horaire au coût de référence'; const r2=coutCalc2(r1);
+    if(!r2.ok){ alerte(r2.ref?'Remplissez d’abord la mensualisation.':'Aucun coût horaire de référence en vigueur dans les paramètres.'); return; }
+    saisies1(false);
+    S_('Résultats');
+    R('Heures mensuelles',coutF(r1.H)+' h');
+    R('Coût horaire de référence (depuis le '+dateISOversTexte(r2.ref.debut)+')',coutF(r2.ref.valeur)+' €');
+    R('Indemnités d’entretien et de repas par heure','− '+coutF(r2.indemH)+' €');
+    R('Taux horaire net maximum',r2.t1>0?coutF(r2.t1)+' €':'indemnités supérieures au coût de référence',true);
+    if(r1.k52<1) apres+='<p style="font-size:11px;font-style:italic;color:#777">'+COUT_NOTE52+'</p>';
+    if(r2.t2!==null&&coutDepasse(r2.cible2,coutPlafondAu(coutAujourdhui()))) apres+='<p style="color:#c0392b">⚠ Ce coût horaire dépasse le plafond de '+coutF(coutPlafondAu(coutAujourdhui()))+' € : au-delà, l’employeur paie des charges sociales.</p>';
+    if(r2.t2!==null){ R('Coût horaire visé ('+(r2.pct>0?'+':'')+coutF(r2.pct,r2.pct%1?2:0)+' %)',coutF(r2.cible2)+' €'); R('Taux horaire net',r2.t2>0?coutF(r2.t2)+' €':'indemnités supérieures à ce coût',true); }
+  } else if(n===3){
+    titre='Coût horaire moyen'; const r3=coutCalc3(r1);
+    if(!r3.ok){ alerte(r3.reprise?'Remplissez d’abord la mensualisation, taux horaire compris.':'Indiquez d’abord les heures par mois et le taux horaire net.'); return; }
+    S_('Saisies');
+    if(r3.reprise) R('Source','mensualisation ci-dessus');
+    else{ if(st.c3.src) R('Contrat',st.c3.src); R('Heures par mois',coutF(r3.H)+' h'); R('Taux horaire net',coutF(coutNum(st.c3.taux))+' €'); R('Jours par mois',st.c3.j||'—'); R('Indemnité d’entretien par jour',st.c3.ent?coutF(coutNum(st.c3.ent)||0)+' €':'—'); R('Indemnité de repas par jour',st.c3.rep?coutF(coutNum(st.c3.rep)||0)+' €':'—'); }
+    S_('Résultats');
+    R('Salaire net',coutF(r3.sal)+' €'); R('Indemnité d’entretien',coutF(r3.ent)+' €'); R('Indemnités de repas',coutF(r3.rep)+' €'); R('Heures mensuelles',coutF(r3.H)+' h');
+    R('Coût horaire moyen',coutF(r3.cout)+' €',true);
+    const plafI=coutPlafondAu(coutAujourdhui());
+    if(coutDepasse(r3.cout,plafI)) apres+='<p style="color:#c0392b;font-weight:700">⚠ Au-dessus du plafond de '+coutF(plafI)+' € : au-delà, l’employeur paie des charges sociales.</p>';
+    if(r3.s52) apres+='<p style="font-size:11px;font-style:italic;color:#777">'+COUT_NOTE52+'</p>';
+  } else {
+    const R4=coutCalc4();
+    titre='Coût horaire du mois';
+    apres=coutSections4(R4).map(x=>`<h3 style="color:#6B4C3B;font-size:14px;margin:14px 0 4px">${x.titre}</h3>`+(x.L.length?coutTableau4(x.L,x.avecMois,true):'<p style="font-style:italic;color:#777">Aucun contrat.</p>')).join('')+
+      `<p style="font-size:11px;font-style:italic;color:#777">${COUT_NOTE4}</p>`;
+  }
+  const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${titre}</title>
+  <style>body{font-family:Arial,sans-serif;font-size:13px;margin:20px}h2{color:#6B4C3B;margin-bottom:4px}table{width:100%;border-collapse:collapse}th{background:#f5ede8;padding:8px}</style>
+  </head><body><h2>${titre}</h2><div style="font-size:11px;color:#777;margin-bottom:12px">Calcul du ${dateISOversTexte(coutAujourdhui())}</div>
+  ${rows.length?'<table style="max-width:640px">'+rows.join('')+'</table>':''}${apres}
+  <script>window.onload=function(){window.print();}<\/script></body></html>`;
+  const w=window.open('','_blank');w.document.write(html);w.document.close();
 }
 
 function voirC(id){S.enCours=id;S.detTab='contrat';goTo('det');}
@@ -27962,7 +28470,9 @@ function joursAccueilImpot(c,fiche){
   });
   return res;
 }
-function donneesImpotFiche(c,key){
+// 07/12/2026 : lecture de la déclaration du mois (carte « Déclaration Pajemploi », avenant du mois compris), sortie de
+// donneesImpotFiche sans changement pour servir aussi à l'onglet Coût de l'Aide.
+function lectureDeclarationFiche(c,key){
   const fiche=c.fiches[key];
   const [ay,am]=key.split('-').map(Number);
   const avenantDuMois=(c.avenants||[]).find(av=>avenantCoupant(av)&&av.dateAvenant.slice(0,7)===key);
@@ -27985,6 +28495,10 @@ function donneesImpotFiche(c,key){
   if(r2) buildRecapCumul(r1,r2,solde,c,sortie);
   else buildRecapPajemploi(r1,c,solde?.regul,sortie);
   c._regulDiffEuros=regulDiffAvant;
+  return {fiche,r1,r2,sommeP,solde,sortie};
+}
+function donneesImpotFiche(c,key){
+  const {fiche,r1,r2,sommeP,solde,sortie}=lectureDeclarationFiche(c,key);
   // Salaire imposable versé ce mois : salaire déclaré, indemnité de congés d'un contrat occasionnel, solde de tout compte
   // (congés, fractionnement, préavis, régularisation) — jamais l'indemnité de rupture.
   let sal=parseFloat(sortie.salaireNet||0)+sommeP('indemCgOcc');
