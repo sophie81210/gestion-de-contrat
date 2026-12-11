@@ -2785,7 +2785,7 @@ function coutLireMois(c,key,valide){
   if(!(h>0||sal>0)) return null; // rien à déclarer ce mois : pas de ligne
   // Coût sur les heures déclarées à Pajemploi, en nombres entiers comme sur la carte (Sophie, 07/12/2026).
   const hD=entierDeclHeures(L.sortie.hNorm)+entierDeclHeures(L.sortie.hComp)+entierDeclHeures(L.sortie.hSup);
-  return {id:c.id,nom:c.nom||'',key,valide,sal,ent,rep,h,hD,joursCg:parseFloat(L.sortie.joursCg||0),cout:hD>0?(sal+ent+rep)/hD:null};
+  return {id:c.id,nom:c.nom||'',key,valide,sal,ent,rep,h,hD,exo:coutArr(L.sommeP('montantExo')),joursCg:parseFloat(L.sortie.joursCg||0),cout:hD>0?(sal+ent+rep)/hD:null};
 }
 // Projection des feuilles non validées de tous les contrats en cours ensemble, mois par mois, sur une copie de travail :
 // même déroulé que preparerFeuillesProjeteesCalcul (estimation de l'onglet Rupture) mais sans rupture, et la mise à jour
@@ -3086,14 +3086,23 @@ function cmgCalcul(l,st){
   const cout=l.sal+l.ent+l.rep, d=l.key+'-01';
   const ref=getParamAt('coutRef',d), plaf=coutPlafondAu(d), pr=getParamAt('cmgRessources',d);
   const rev=coutNum(st.rev), n=Math.max(1,Math.round(coutNum(st.enf)||1))+(st.aeeh?1:0);
-  const th=l.hD>0?cout/l.hD:null;
-  const res={cout,th,plaf,depasse:coutDepasse(th,plaf),cmg:null,reste:null};
+  // 11/12/2026 : coût horaire arrondi au centime comme Pajemploi (relevé réel d'octobre 2026 retrouvé au centime).
+  const th=l.hD>0?coutArr(cout/l.hD):null;
+  // 11/12/2026 : l'exonération de charges sur les heures complémentaires et supplémentaires est versée à l'assistante
+  // maternelle par l'Urssaf, hors CMG : ajoutée au coût et à la prise en charge, sans changer le reste à charge
+  // (accord de Sophie le 11/12/2026).
+  const exo=l.exo>0?l.exo:0;
+  const res={cout,verse:coutArr(cout+exo),exo,th,plaf,depasse:coutDepasse(th,plaf),cmg:null,prise:null,reste:null};
   if(!(rev>=0&&st.rev!==''&&th!==null&&ref&&ref.valeur>0&&pr)) return res;
   const R=Math.min(pr.plafond,Math.max(pr.plancher,rev/12));
   const tRet=plaf!==null?Math.min(th,plaf):th;
   const part=l.hD*R*cmgTauxEffort(n)*tRet/ref.valeur;
-  res.cmg=coutArr(Math.max(0,l.hD*tRet-part));
+  // 11/12/2026 : CMG = coût réel − part de la famille, comme le fichier de calcul de Sophie qui retrouve le relevé
+  // Pajemploi ; au-dessus du plafond, seul le coût jusqu'au plafond est pris en compte.
+  const base=(plaf!==null&&th>plaf)?l.hD*plaf:cout;
+  res.cmg=coutArr(Math.max(0,base-part));
   res.reste=coutArr(cout-res.cmg);
+  res.prise=coutArr(res.cmg+exo);
   return res;
 }
 function renderCmg(c,cont){
@@ -3123,12 +3132,12 @@ function majCmg(){
       const r=cmgCalcul(l,st); if(r.depasse) plafs.add(coutF(r.plaf));
       const mois=x.avecMois?'Dernière feuille validée — '+coutLibMois(l.key):x.titre;
       return `<tr style="border-bottom:1px solid var(--mb)"><td style="padding:6px 3px;font-size:12px;text-align:left">${mois}<div style="font-size:10px;color:var(--tx2)">${[l.valide?'':'prévisionnel',l.joursCg>0?'congés payés compris':''].filter(Boolean).join(', ')}</div></td>
-        <td style="${td}">${coutF(r.cout)} €</td><td style="${td}">${l.hD}</td>
+        <td style="${td}">${coutF(r.verse)} €</td><td style="${td}">${l.hD}</td>
         <td style="${td}${r.depasse?';color:var(--al);font-weight:700':''}">${r.th!==null?coutF(r.th)+' €':'—'}</td>
-        <td style="${td}">${r.cmg!==null?coutF(r.cmg)+' €':'—'}</td>
+        <td style="${td}">${r.prise!==null?coutF(r.prise)+' €':'—'}</td>
         <td style="${td};font-weight:700;color:var(--m)">${r.reste!==null?coutF(r.reste)+' €':'—'}</td></tr>`;
     }).join('')).join('');
-    el.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:var(--mp)"><th style="padding:6px 3px;text-align:left;font-size:11px">Mois</th><th style="${th}">Coût du mois</th><th style="${th}">Heures</th><th style="${th}">Coût horaire</th><th style="${th}">CMG</th><th style="${th}">Reste à charge</th></tr></thead><tbody>${lignes}</tbody></table></div>
+    el.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:var(--mp)"><th style="padding:6px 3px;text-align:left;font-size:11px">Mois</th><th style="${th}">Coût du mois</th><th style="${th}">Heures</th><th style="${th}">Coût horaire</th><th style="${th}">Pris en charge par l’Urssaf</th><th style="${th}">Reste à charge</th></tr></thead><tbody>${lignes}</tbody></table></div>
       ${st.rev===''?'<div style="font-size:12px;color:var(--tx3);font-style:italic;margin-top:6px">Indiquez vos revenus annuels pour estimer le CMG.</div>':''}
       ${plafs.size?`<div style="font-size:12px;color:var(--al);margin-top:6px">⚠ Coût horaire au-dessus du plafond de ${[...plafs].join(' / ')} € : le CMG est calculé sur le plafond, l’écart reste à votre charge, ainsi qu’une partie des cotisations sociales (non chiffrée ici).</div>`:''}
       <div style="font-size:11px;font-style:italic;color:var(--tx2);margin-top:6px;line-height:1.5">Prévisionnel : feuille pas encore validée, les jours pas encore remplis sont comptés comme faits selon le prévu.</div>`;
