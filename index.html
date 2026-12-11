@@ -177,6 +177,11 @@ window.fbSaveParamsPartages = async(data)=>{
       try{ await setDoc(doc(db,'partage','params'),{coutRef:data.coutRef},{merge:true}); }
       catch(eC){ return{ok:true,coutRefOk:false,errCoutRef:eC.message}; }
     }
+    // 11/12/2026 : revenus retenus pour le CMG (onglet CMG de l'accès employeur), écrits à part de la même façon.
+    if(data.cmgRessources){
+      try{ await setDoc(doc(db,'partage','params'),{cmgRessources:data.cmgRessources},{merge:true}); }
+      catch(eR){ return{ok:true,cmgOk:false,errCmg:eR.message}; }
+    }
     return{ok:true};
   }catch(e){return{ok:false,err:e.message};}
 };
@@ -762,6 +767,11 @@ input[type=time].fi{width:auto;min-width:92px}
       <table id="tbl-coutref" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
       <button class="btn bp" onclick="addParamRow('coutref')" style="margin-top:4px">+ Ajouter</button>
     </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="ctitle">Revenus mensuels retenus pour le CMG</div>
+      <table id="tbl-cmgres" style="width:100%;border-collapse:collapse;margin-bottom:10px"></table>
+      <button class="btn bp" onclick="addParamRow('cmgres')" style="margin-top:4px">+ Ajouter</button>
+    </div>
     <button class="btn" style="background:#2d6a4f;color:#fff;width:100%;padding:12px" onclick="saveParams()">Enregistrer les paramètres</button>
     <div class="card" style="margin-top:14px">
       <div class="ctitle">Contrôle des données figées</div>
@@ -799,11 +809,19 @@ document.addEventListener('click',e=>{
 // </span>
 const ADMIN_EMAIL='coeurdassmat@gmail.com';
 const PARAMS_DEFAUT={
+  // 11/12/2026 : coefficients et indemnités d'entretien alignés sur les paramètres de l'admin (lignes d'avant 2022,
+  // hausses du 01/06/2026 et du 01/12/2026) — l'accès employeur calculait les feuilles non validées avec l'ancienne
+  // liste (accord de Sophie le 11/12/2026).
   coefficients:[
+    {debut:'2012-01-01',valeur:0.7738957},
+    {debut:'2019-08-02',valeur:0.780098},
     {debut:'2022-01-01',valeur:0.7804},
     {debut:'2022-07-01',valeur:0.7811975},
   ],
   indemEntretien:[
+    {debut:'2012-01-01',parJour:2.65,parHeure:0.324},
+    {debut:'2021-01-01',parJour:2.65,parHeure:0.345},
+    {debut:'2021-10-01',parJour:2.65,parHeure:0.352},
     {debut:'2022-01-01',parJour:2.65,parHeure:0.3760},
     {debut:'2022-05-01',parJour:2.65,parHeure:0.3860},
     {debut:'2022-08-01',parJour:2.65,parHeure:0.3940},
@@ -812,6 +830,8 @@ const PARAMS_DEFAUT={
     {debut:'2024-01-01',parJour:2.65,parHeure:0.4150},
     {debut:'2024-11-01',parJour:2.65,parHeure:0.4220},
     {debut:'2026-01-01',parJour:2.65,parHeure:0.4250},
+    {debut:'2026-06-01',parJour:2.65,parHeure:0.435},
+    {debut:'2026-12-01',parJour:2.65,parHeure:0.439},
   ],
   // 05/12/2026 : SMIC horaire brut, pour l'abattement de l'onglet Impôt (3 ou 4 h de SMIC par journée d'accueil,
   // SMIC en vigueur le jour travaillé). Montants de 2026 confirmés par Sophie le 05/12/2026.
@@ -836,6 +856,14 @@ const PARAMS_DEFAUT={
   coutRef:[
     {debut:'2025-09-01',valeur:4.85,plafond:8.00},
     {debut:'2026-04-01',valeur:4.91,plafond:8.09},
+  ],
+  // 11/12/2026 : ressources mensuelles retenues pour le CMG (onglet CMG de l'accès employeur) — plancher et plafond du
+  // barème Psu de la Cnaf, revus chaque 1er janvier (Caf : 815 € en 2025, 814,62 € en 2026, 821,13 € en 2027 ; plafond
+  // 8 500 €). Modifiables dans Paramètres (« Revenus retenus pour le CMG »), partagés comme le SMIC.
+  cmgRessources:[
+    {debut:'2025-09-01',plancher:815,plafond:8500},
+    {debut:'2026-01-01',plancher:814.62,plafond:8500},
+    {debut:'2027-01-01',plancher:821.13,plafond:8500},
   ],
 };
 
@@ -890,6 +918,17 @@ function renderParams(){
       <td><input class="fi" type="text" inputmode="decimal" value="${p.plafond??''}" placeholder="ex : 8.09" oninput="S.params.coutRef[${i}].plafond=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:75px"></td>
       <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('coutref',${i})">✕</button></td>
     </tr>`).join('');
+  // 11/12/2026 : revenus mensuels retenus pour le CMG (minimum et maximum du barème de la Caf).
+  if(!S.params.cmgRessources) S.params.cmgRessources=JSON.parse(JSON.stringify(PARAMS_DEFAUT.cmgRessources));
+  const trR=document.getElementById('tbl-cmgres');
+  if(trR) trR.innerHTML=
+    '<tr style="font-size:12px;color:var(--tx2)"><th style="text-align:left;padding:4px">Date début</th><th style="padding:4px">Minimum</th><th style="padding:4px">Maximum</th><th></th></tr>'+
+    S.params.cmgRessources.map((p,i)=>`<tr>
+      <td><input class="fi" type="date" value="${p.debut}" oninput="S.params.cmgRessources[${i}].debut=this.value" style="width:130px"></td>
+      <td><input class="fi" type="text" inputmode="decimal" value="${p.plancher??''}" placeholder="ex : 821.13" oninput="S.params.cmgRessources[${i}].plancher=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:80px"></td>
+      <td><input class="fi" type="text" inputmode="decimal" value="${p.plafond??''}" placeholder="ex : 8500" oninput="S.params.cmgRessources[${i}].plafond=this.value.trim()===''?null:parseFloat(this.value.replace(',','.'))" style="width:80px"></td>
+      <td><button class="btn bd" style="padding:2px 8px;font-size:12px" onclick="delParamRow('cmgres',${i})">✕</button></td>
+    </tr>`).join('');
 }
 
 function addParamRow(type){
@@ -899,6 +938,7 @@ function addParamRow(type){
   if(type==='coeff') S.params.coefficients.push({debut:'',valeur:null});
   else if(type==='smic'){ if(!S.params.smic) S.params.smic=JSON.parse(JSON.stringify(PARAMS_DEFAUT.smic)); S.params.smic.push({debut:'',valeur:null}); }
   else if(type==='coutref'){ if(!S.params.coutRef) S.params.coutRef=JSON.parse(JSON.stringify(PARAMS_DEFAUT.coutRef)); S.params.coutRef.push({debut:'',valeur:null,plafond:null}); }
+  else if(type==='cmgres'){ if(!S.params.cmgRessources) S.params.cmgRessources=JSON.parse(JSON.stringify(PARAMS_DEFAUT.cmgRessources)); S.params.cmgRessources.push({debut:'',plancher:null,plafond:null}); }
   else S.params.indemEntretien.push({debut:'',parJour:null,parHeure:null});
   renderParams();
 }
@@ -907,13 +947,14 @@ function addParamRow(type){
 // dans une fenêtre au milieu de la page, avec la ligne concernée rappelée.
 function delParamRow(type,idx){
   if(!S.params) return;
-  const p=type==='coeff'?S.params.coefficients[idx]:type==='smic'?(S.params.smic||[])[idx]:type==='coutref'?(S.params.coutRef||[])[idx]:S.params.indemEntretien[idx];
+  const p=type==='coeff'?S.params.coefficients[idx]:type==='smic'?(S.params.smic||[])[idx]:type==='coutref'?(S.params.coutRef||[])[idx]:type==='cmgres'?(S.params.cmgRessources||[])[idx]:S.params.indemEntretien[idx];
   if(!p) return;
   const dateTxt=p.debut?dateISOversTexte(p.debut):'sans date';
   const detail=type==='coeff'
     ?'Coefficient du '+dateTxt+' : '+p.valeur
     :type==='smic'?'SMIC horaire du '+dateTxt+' : '+p.valeur+' €'
     :type==='coutref'?'Coût horaire de référence du '+dateTxt+' : '+p.valeur+' € (plafond '+(p.plafond??'—')+' €)'
+    :type==='cmgres'?'Revenus retenus pour le CMG du '+dateTxt+' : minimum '+(p.plancher??'—')+' €, maximum '+(p.plafond??'—')+' €'
     :'Indemnité d’entretien du '+dateTxt+' : '+p.parJour+' € par jour, '+p.parHeure+' € par heure';
   const m=document.createElement('div'); m.className='modal-wrap';
   m.innerHTML=`<div class="modal"><h3>Supprimer cette ligne ?</h3><p style="font-size:13px">${detail}</p>
@@ -927,6 +968,7 @@ function delParamRowConfirme(type,idx){
   if(type==='coeff') S.params.coefficients.splice(idx,1);
   else if(type==='smic') (S.params.smic||[]).splice(idx,1);
   else if(type==='coutref') (S.params.coutRef||[]).splice(idx,1);
+  else if(type==='cmgres') (S.params.cmgRessources||[]).splice(idx,1);
   else S.params.indemEntretien.splice(idx,1);
   renderParams();
 }
@@ -953,6 +995,10 @@ function saveParams(){
       const an=parseInt((p.debut||'').split('-')[0]);
       if(!p.debut||!(an>=2000&&an<=2100)||!(p.valeur>0)||!(p.plafond>0)) incompletes.push('coût horaire de référence et plafond, ligne '+(i+1));
     });
+    (S.params.cmgRessources||[]).forEach((p,i)=>{
+      const an=parseInt((p.debut||'').split('-')[0]);
+      if(!p.debut||!(an>=2000&&an<=2100)||!(p.plancher>0)||!(p.plafond>0)) incompletes.push('revenus retenus pour le CMG, ligne '+(i+1));
+    });
     if(incompletes.length){
       alerte('Ligne incomplète : '+incompletes.join(', ')+'.<br><br>Complétez la date et les montants, ou supprimez la ligne avec la croix.');
       return;
@@ -962,6 +1008,7 @@ function saveParams(){
   S.params.indemEntretien.sort((a,b)=>a.debut.localeCompare(b.debut));
   if(S.params.smic) S.params.smic.sort((a,b)=>a.debut.localeCompare(b.debut));
   if(S.params.coutRef) S.params.coutRef.sort((a,b)=>a.debut.localeCompare(b.debut));
+  if(S.params.cmgRessources) S.params.cmgRessources.sort((a,b)=>a.debut.localeCompare(b.debut));
   localStorage.setItem('cam_params',JSON.stringify(S.params));
   if(window.FB_USER&&window.fbSaveData){
     window.fbSaveData(window.FB_USER.uid,{contrats:[],params:S.params,congesAM:S.congesAM||{}})
@@ -971,9 +1018,10 @@ function saveParams(){
   // en plus (jamais à la place) vers le document partagé, pour que les autres comptes voient ce
   // que l'admin vient d'enregistrer.
   if(window.fbSaveParamsPartages){
-    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien,smic:S.params.smic,coutRef:S.params.coutRef})
+    window.fbSaveParamsPartages({coefficients:S.params.coefficients,indemEntretien:S.params.indemEntretien,smic:S.params.smic,coutRef:S.params.coutRef,cmgRessources:S.params.cmgRessources})
       .then(r=>{ if(r&&r.smicOk===false) alerte('Le SMIC n’a pas pu être partagé avec les autres comptes ('+(r.errSmic||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.');
-        if(r&&r.coutRefOk===false) alerte('Le coût horaire de référence n’a pas pu être partagé avec les autres comptes ('+(r.errCoutRef||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.'); })
+        if(r&&r.coutRefOk===false) alerte('Le coût horaire de référence n’a pas pu être partagé avec les autres comptes ('+(r.errCoutRef||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.');
+        if(r&&r.cmgOk===false) alerte('Les revenus retenus pour le CMG n’ont pas pu être partagés avec les autres comptes ('+(r.errCmg||'écriture refusée')+'). Ils gardent la liste par défaut de l’App.'); })
       .catch(e=>console.error('Save params partagés:',e));
   }
   toast('✓ Paramètres enregistrés');
@@ -1013,8 +1061,8 @@ function parseDateLoc(str){
   const [py,pm,pd]=str.split('-').map(Number);
   return new Date(py,pm-1,pd);
 }
-const DET_TABS=['contrat','planning','presence','regularisation','rupture','conges','impot']; // 05/12/2026 : « Impôt », caché à l'employeur
-const DET_LABELS={contrat:'Contrat',planning:'Planning',presence:'Présence',regularisation:'Régularisation',rupture:'Rupture',conges:'Congés',impot:'Impôt'};
+const DET_TABS=['contrat','planning','presence','regularisation','rupture','conges','cmg','impot']; // 05/12/2026 : « Impôt », caché à l'employeur ; 11/12/2026 : « CMG », réservé à l'employeur
+const DET_LABELS={contrat:'Contrat',planning:'Planning',presence:'Présence',regularisation:'Régularisation',rupture:'Rupture',conges:'Congés',cmg:'CMG',impot:'Impôt'};
 
 const S={
   contrats:JSON.parse(localStorage.getItem('cam_c')||'[]'),
@@ -1187,6 +1235,15 @@ async function chargerModeEmployeur(uidProprietaire,contratId){
     }
     S.contrats=[c];
     S.params={};
+    // 11/12/2026 : paramètres partagés de l'admin (coefficients, indemnité d'entretien, SMIC, coût de référence,
+    // revenus du CMG), comme les comptes assistante maternelle — sinon les feuilles non validées étaient calculées
+    // avec les valeurs par défaut de l'App (accord de Sophie le 11/12/2026). Lecture refusée : valeurs par défaut.
+    try{
+      const rpE=window.fbLoadParamsPartages?await window.fbLoadParamsPartages():null;
+      if(rpE&&rpE.ok&&rpE.exists&&rpE.data){
+        ['coefficients','indemEntretien','smic','coutRef','cmgRessources'].forEach(k=>{ if(Array.isArray(rpE.data[k])&&rpE.data[k].length) S.params[k]=rpE.data[k]; });
+      } else if(rpE&&!rpE.ok) console.warn('Accès employeur — paramètres partagés illisibles :',rpE.err);
+    }catch(eP){ console.warn('Accès employeur — paramètres partagés :',eP); }
     // 20/11/2026 : calendrier de congés de l'assistante maternelle, copié dans le contrat (voir
     // synchroniserCongesAMEmployeur) ; vide tant qu'elle n'a pas ouvert l'App depuis la mise à jour.
     S.congesAM=(c._congesAMEmployeur&&typeof c._congesAMEmployeur==='object')?c._congesAMEmployeur:{};
@@ -1604,6 +1661,7 @@ else S.params=JSON.parse(localStorage.getItem('cam_params')||'null')||JSON.parse
            if(rp.data.indemEntretien) S.params.indemEntretien=rp.data.indemEntretien;
            if(rp.data.smic) S.params.smic=rp.data.smic; // 05/12/2026 : SMIC (onglet Impôt)
            if(rp.data.coutRef) S.params.coutRef=rp.data.coutRef; // 07/12/2026 : coût horaire de référence (onglet Coût)
+           if(rp.data.cmgRessources) S.params.cmgRessources=rp.data.cmgRessources; // 11/12/2026 : revenus du CMG
          }
        }catch(e){ S._diagPartage='EXCEPTION: '+e.message; } // TEMPORAIRE, diagnostic
      } else { S._diagPartage='fonction absente'; }
@@ -2725,7 +2783,7 @@ function coutLireMois(c,key,valide){
   if(!(h>0||sal>0)) return null; // rien à déclarer ce mois : pas de ligne
   // Coût sur les heures déclarées à Pajemploi, en nombres entiers comme sur la carte (Sophie, 07/12/2026).
   const hD=entierDeclHeures(L.sortie.hNorm)+entierDeclHeures(L.sortie.hComp)+entierDeclHeures(L.sortie.hSup);
-  return {nom:c.nom||'',key,valide,sal,ent,rep,h,hD,joursCg:parseFloat(L.sortie.joursCg||0),cout:hD>0?(sal+ent+rep)/hD:null};
+  return {id:c.id,nom:c.nom||'',key,valide,sal,ent,rep,h,hD,joursCg:parseFloat(L.sortie.joursCg||0),cout:hD>0?(sal+ent+rep)/hD:null};
 }
 // Projection des feuilles non validées de tous les contrats en cours ensemble, mois par mois, sur une copie de travail :
 // même déroulé que preparerFeuillesProjeteesCalcul (estimation de l'onglet Rupture) mais sans rupture, et la mise à jour
@@ -3009,6 +3067,75 @@ function imprimerCout(n){
   const w=window.open('','_blank');w.document.write(html);w.document.close();
 }
 
+// ══ CONTRAT › CMG (accès employeur) ══
+// 11/12/2026 : estimation du complément de libre choix du mode de garde et du reste à charge de l'employeur
+// (demandé par Sophie le 11/12/2026), pour la dernière feuille validée, le mois en cours et le mois suivant — mêmes
+// données que la calculette « Coût horaire du mois » des Simulateurs. Rien n'est enregistré.
+// Calcul de Pajemploi (décrit par Sophie le 11/12/2026, identique aux exemples de la Caf, réforme du 01/09/2025) :
+//   coût horaire = (salaire net + entretien + repas déclarés) ÷ (heures normales + complémentaires + supplémentaires
+//   déclarées) ; reste à charge = heures × ressources mensuelles × taux d'effort × coût horaire ÷ coût de référence ;
+//   CMG = coût du mois − reste à charge (jamais moins de 0). Ressources mensuelles = revenus annuels N-2 ÷ 12, entre le
+//   plancher et le plafond (cmgRessources). Coût horaire limité au plafond horaire (coutRef) : au-delà, l'écart reste à
+//   la charge de la famille. Taux d'effort du barème Psu (accueil collectif), selon les enfants à charge ; un enfant
+//   bénéficiaire de l'AEEH fait appliquer le taux du nombre d'enfants supérieur. Aucun arrondi intermédiaire.
+function cmgTauxEffort(n){ return n>=8?0.000206:n>=4?0.000310:n===3?0.000413:n===2?0.000516:0.000619; }
+function cmgEtat(){ if(!S._cmg) S._cmg={rev:'',enf:'1',aeeh:false}; return S._cmg; }
+function cmgCalcul(l,st){
+  const cout=l.sal+l.ent+l.rep, d=l.key+'-01';
+  const ref=getParamAt('coutRef',d), plaf=coutPlafondAu(d), pr=getParamAt('cmgRessources',d);
+  const rev=coutNum(st.rev), n=Math.max(1,Math.round(coutNum(st.enf)||1))+(st.aeeh?1:0);
+  const th=l.hD>0?cout/l.hD:null;
+  const res={cout,th,plaf,depasse:coutDepasse(th,plaf),cmg:null,reste:null};
+  if(!(rev>=0&&st.rev!==''&&th!==null&&ref&&ref.valeur>0&&pr)) return res;
+  const R=Math.min(pr.plafond,Math.max(pr.plancher,rev/12));
+  const tRet=plaf!==null?Math.min(th,plaf):th;
+  const part=l.hD*R*cmgTauxEffort(n)*tRet/ref.valeur;
+  res.cmg=coutArr(Math.max(0,l.hD*tRet-part));
+  res.reste=coutArr(cout-res.cmg);
+  return res;
+}
+function renderCmg(c,cont){
+  const st=cmgEtat(), an=+coutAujourdhui().slice(0,4);
+  const lab='font-size:12px;color:var(--tx2);display:block;margin-bottom:3px';
+  cont.innerHTML=`<div class="card">
+    <div class="ctitle">Complément de libre choix du mode de garde (CMG)</div>
+    <div style="font-size:12px;color:var(--tx2);margin-bottom:10px;line-height:1.5">Estimation de votre CMG et de votre reste à charge, à partir des déclarations du mois. Rien n'est enregistré.</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
+      <div><span style="${lab}">Revenus annuels du foyer en ${an-2} (€)</span><input class="fi" type="text" inputmode="decimal" value="${st.rev}" placeholder="ex : 45000" oninput="cmgEtat().rev=this.value;majCmg()" style="width:120px;font-size:13px;padding:5px"></div>
+      <div><span style="${lab}">Enfants à charge</span><input class="fi" type="text" inputmode="numeric" value="${st.enf}" oninput="cmgEtat().enf=this.value;majCmg()" style="width:60px;font-size:13px;padding:5px"></div>
+    </div>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:12px"><input type="checkbox" ${st.aeeh?'checked':''} onchange="cmgEtat().aeeh=this.checked;majCmg()"> Un enfant à charge bénéficie de l'AEEH</label>
+    <div id="cmg-res"></div>
+  </div>`;
+  majCmg();
+}
+function majCmg(){
+  const el=document.getElementById('cmg-res'); if(!el) return;
+  const afficher=()=>{
+    const R=coutCalc4(), id=S.enCours, st=cmgEtat();
+    const sec=coutSections4(R).map(x=>({titre:x.titre,avecMois:x.avecMois,L:x.L.filter(l=>l.id==id)})).filter(x=>x.L.length);
+    if(!sec.length){ el.innerHTML='<div style="font-size:12px;color:var(--tx3);font-style:italic">Aucun mois à afficher pour ce contrat.</div>'; return; }
+    const td='padding:6px 3px;font-size:12px;text-align:right;white-space:nowrap', th='padding:6px 3px;font-size:11px;text-align:right';
+    let plafs=new Set();
+    const lignes=sec.map(x=>x.L.map(l=>{
+      const r=cmgCalcul(l,st); if(r.depasse) plafs.add(coutF(r.plaf));
+      const mois=x.avecMois?'Dernière feuille validée — '+coutLibMois(l.key):x.titre;
+      return `<tr style="border-bottom:1px solid var(--mb)"><td style="padding:6px 3px;font-size:12px;text-align:left">${mois}<div style="font-size:10px;color:var(--tx2)">${[l.valide?'':'prévisionnel',l.joursCg>0?'congés payés compris':''].filter(Boolean).join(', ')}</div></td>
+        <td style="${td}">${coutF(r.cout)} €</td><td style="${td}">${l.hD}</td>
+        <td style="${td}${r.depasse?';color:var(--al);font-weight:700':''}">${r.th!==null?coutF(r.th)+' €':'—'}</td>
+        <td style="${td}">${r.cmg!==null?coutF(r.cmg)+' €':'—'}</td>
+        <td style="${td};font-weight:700;color:var(--m)">${r.reste!==null?coutF(r.reste)+' €':'—'}</td></tr>`;
+    }).join('')).join('');
+    el.innerHTML=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr style="background:var(--mp)"><th style="padding:6px 3px;text-align:left;font-size:11px">Mois</th><th style="${th}">Coût du mois</th><th style="${th}">Heures</th><th style="${th}">Coût horaire</th><th style="${th}">CMG</th><th style="${th}">Reste à charge</th></tr></thead><tbody>${lignes}</tbody></table></div>
+      ${st.rev===''?'<div style="font-size:12px;color:var(--tx3);font-style:italic;margin-top:6px">Indiquez vos revenus annuels pour estimer le CMG.</div>':''}
+      ${plafs.size?`<div style="font-size:12px;color:var(--al);margin-top:6px">⚠ Coût horaire au-dessus du plafond de ${[...plafs].join(' / ')} € : le CMG est calculé sur le plafond, l’écart reste à votre charge, ainsi qu’une partie des cotisations sociales (non chiffrée ici).</div>`:''}
+      <div style="font-size:11px;font-style:italic;color:var(--tx2);margin-top:6px;line-height:1.5">Prévisionnel : feuille pas encore validée, les jours pas encore remplis sont comptés comme faits selon le prévu.</div>`;
+  };
+  if(_coutCache4&&_coutCache4.cle===coutCle4()) return afficher();
+  el.innerHTML='<div style="font-size:12px;color:var(--tx3);font-style:italic">Calcul en cours...</div>';
+  setTimeout(afficher,30);
+}
+
 function voirC(id){S.enCours=id;S.detTab='contrat';goTo('det');}
 
 // ══ DETAIL ══
@@ -3027,7 +3154,7 @@ function renderDet(id){
   // Régularisation n'apparaissait jamais, alors que le calcul à l'intérieur, lui, sait très bien la
   // reconnaître sur un avenant (même expression, écrite plus bas dans calcRegulOnglet).
   const aClauseRegul52Onglet=(c.tc==='52'&&c.clauseRegul52)||(c.avenants||[]).some(av=>av.signe&&av.clauseRegul52&&av.dateAvenant);
-  const tabsHtml=DET_TABS.filter(t=>!(t==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet)))&&!(t==='impot'&&estLectureSeuleEmployeur())).map(t=>`<button class="det-tab ${t===S.detTab?'on':''}" onclick="switchDetTab('${t}',${id})">${DET_LABELS[t]}</button>`).join('');
+  const tabsHtml=DET_TABS.filter(t=>!(t==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet)))&&!(t==='impot'&&estLectureSeuleEmployeur())&&!(t==='cmg'&&!estLectureSeuleEmployeur())).map(t=>`<button class="det-tab ${t===S.detTab?'on':''}" onclick="switchDetTab('${t}',${id})">${DET_LABELS[t]}</button>`).join('');
   pg.innerHTML=`<div class="det-tabs">${tabsHtml}</div><div id="det-content"></div>`;
   // Si onglet régularisation non disponible (contrat jamais passé par le 46, occ), basculer
   if(S.detTab==='regularisation'&&(c.tc==='occ'||(!aEuPeriode46Reg&&!aClauseRegul52Onglet))) S.detTab='presence';
@@ -4905,6 +5032,14 @@ function renderDetTab(id,tab){
     else{
       try{ renderImpot(c,cont); }
       catch(e){ cont.innerHTML=`<div class="card"><div style="color:red;padding:20px">Erreur onglet Impôt : ${e.message}</div></div>`; console.error('Tab impot err:',e); }
+    }
+  }
+  else if(tab==='cmg'){
+    // 11/12/2026 : onglet CMG, affiché seulement sur l'accès employeur (demandé par Sophie le 11/12/2026).
+    if(!estLectureSeuleEmployeur()){ cont.innerHTML=''; }
+    else{
+      try{ renderCmg(c,cont); }
+      catch(e){ cont.innerHTML=`<div class="card"><div style="color:red;padding:20px">Erreur onglet CMG : ${e.message}</div></div>`; console.error('Tab cmg err:',e); }
     }
   }
   else if(tab==='conges'){
