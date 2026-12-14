@@ -25,6 +25,7 @@ body{margin:0;font-family:Calibri,'Segoe UI',sans-serif;color:var(--tx);backgrou
 .tab{padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;background:none;border:none;border-bottom:3px solid transparent;color:rgba(60,30,15,.6);font-family:inherit}
 .tab.on{color:var(--m);border-bottom-color:var(--m);background:rgba(255,255,255,.6)}
 .card{background:rgba(255,255,255,.94);border-radius:var(--r);padding:12px 13px;margin:10px 0;border:1px solid var(--mb)}
+.card.ferme{padding:9px 13px;margin:6px 0}
 .card h3{margin:0 0 8px;font-size:14px;color:var(--m);display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fi,textarea{width:100%;padding:8px 10px;border:1px solid var(--mb);border-radius:var(--rs);font-size:14px;font-family:inherit;background:#fff;color:var(--tx)}
 textarea{min-height:54px;resize:vertical}
@@ -45,9 +46,6 @@ textarea{min-height:54px;resize:vertical}
 .ac-liste{position:absolute;left:0;right:0;top:100%;background:#fff;border:1px solid var(--mb);border-radius:8px;z-index:5;max-height:180px;overflow:auto;box-shadow:0 4px 14px rgba(58,34,24,.15)}
 .ac-liste div{padding:7px 10px;font-size:14px;cursor:pointer}
 .ac-liste div:hover{background:var(--mp)}
-.seg{display:flex;border:1px solid var(--mb);border-radius:20px;overflow:hidden}
-.seg button{flex:1;border:none;background:#fff;padding:7px;font-size:13px;font-family:inherit;cursor:pointer;color:var(--tx)}
-.seg button.on{background:var(--m);color:#fff}
 .lu{background:var(--mp);border-radius:8px;padding:7px 9px;font-size:14px;margin-bottom:6px;white-space:pre-wrap}
 .assiettes{display:flex;align-items:center;gap:8px;margin:8px 0 2px}
 .assiettes input[type=range]{flex:1}
@@ -129,7 +127,9 @@ onAuthStateChanged(auth,u=>window.demarrer(u));
 const NIVEAUX=['0','1/4','1/3','1/2','2/3','3/4','Terminé'];
 const FRACTIONS=[0,1/4,1/3,1/2,2/3,3/4,1];
 const LIB_LISTE={lecture:'Lectures',comptine:'Comptines',sortie:'Sorties'};
-let U=null, CONTRATS=[], LISTES={lecture:[],comptine:[],sortie:[],biberons:[],fournis:{},masques:[]};
+// 14/12/2026 : quatre repas, cochés enfant par enfant dans son onglet (avec les biberons), décidé par Sophie le 14/12/2026.
+const REPAS=[['pdej','Petit-déjeuner'],['repas','Repas de midi'],['gouter','Goûter'],['diner','Repas du soir']];
+let U=null, CONTRATS=[], LISTES={lecture:[],comptine:[],sortie:[],masques:[]};
 let jourCour=cleDate(new Date()), J=null, HIST=[], onglet='journal', minuterie=null;
 
 function cleDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -183,14 +183,44 @@ const estMasque=id=>(LISTES.masques||[]).includes(id);
 const duJour=()=>CONTRATS.filter(ct=>enCours(ct,jourCour)&&!estMasque(ct.id));
 const present=id=>J.presents&&J.presents[id]!==undefined?J.presents[id]:presenceAuto(CONTRATS.find(x=>x.id===id),jourCour);
 
+const quatre=v=>({pdej:v,repas:v,gouter:v,diner:v});
 function nouvelleJournee(){
-  return {presents:{},commun:{repas:[{texte:'',enfants:[]}],gouter:[{texte:'',enfants:[]}],
-    lecture:{fait:false,titres:[]},comptine:{fait:false,titres:[]},sortie:{fait:false,titres:[]},activites:'',
-    biberons:[...(LISTES.biberons||[])]},enf:{}};
+  return {presents:{},commun:{menus:quatre(''),
+    lecture:{fait:false,titres:[]},comptine:{fait:false,titres:[]},sortie:{fait:false,titres:[]},activites:''},enf:{}};
+}
+// Journées écrites avec la première version (14/12/2026 : menus avec prénoms, « fourni par » à deux boutons,
+// biberons choisis dans l'onglet Journal) : remises dans la forme actuelle, sans rien perdre de ce qui était écrit.
+function normaliser(d){
+  if(!d||!d.commun) return d;
+  const cm=d.commun;
+  if(!cm.menus){
+    const anciens={repas:Array.isArray(cm.repas)?cm.repas:[],gouter:Array.isArray(cm.gouter)?cm.gouter:[]};
+    const bibs=cm.biberons||[];
+    cm.menus=quatre('');
+    ['repas','gouter'].forEach(t=>cm.menus[t]=anciens[t].map(m=>m.texte).filter(Boolean).join('\n'));
+    Object.entries(d.enf||{}).forEach(([id,x])=>{
+      if(x.pris) return;
+      const f=x.fournis||{}, q=x.qte||{}, c=x.com||{};
+      x.am=quatre(false); x.pris={...quatre(false),bib:bibs.includes(id)};
+      ['repas','gouter'].forEach(t=>{
+        x.am[t]=f[t]!=='parents'&&anciens[t].some(m=>m.texte&&m.enfants.includes(id));
+        x.pris[t]=x.am[t]||(q[t]!==null&&q[t]!==undefined)||!!c[t];
+      });
+      x.qte={...quatre(null),...q}; x.com={...quatre(''),...c};
+      delete x.fournis;
+    });
+    delete cm.repas; delete cm.gouter; delete cm.biberons;
+  }
+  return d;
+}
+// Repas et biberons pré-cochés comme la dernière fois que l'enfant était là (demandé par Sophie le 14/12/2026).
+function dernierPris(id){
+  const h=HIST.find(([ds,d])=>d&&d.enf&&d.enf[id]&&d.enf[id].pris&&!(d.presents&&d.presents[id]===false));
+  return h?h[1].enf[id]:null;
 }
 function enf(id){
-  if(!J.enf[id]){const f=(LISTES.fournis||{})[id]||{};
-    J.enf[id]={fournis:{repas:f.repas||'assmat',gouter:f.gouter||'assmat'},qte:{repas:null,gouter:null},com:{repas:'',gouter:''},
+  if(!J.enf[id]){const v=dernierPris(id);
+    J.enf[id]={pris:v?{...v.pris}:{...quatre(false),bib:false},am:v?{...v.am}:quatre(false),qte:quatre(null),com:quatre(''),
       bib:[{h:'',ml:''}],bibCom:'',repos:[{d:'',f:''}],reposCom:'',selles:false,sante:'',aime:'',couches:false,trans:''};}
   return J.enf[id];
 }
@@ -198,12 +228,12 @@ async function ouvrirJour(ds){
   if(minuterie){clearTimeout(minuterie);minuterie=null;await enregistrer();}
   jourCour=ds; etat('Chargement…');
   try{
-    J=(await JF.lireJour(U,ds))||nouvelleJournee();
+    J=normaliser(await JF.lireJour(U,ds))||nouvelleJournee();
     // 14/12/2026 : historique = les 2 mois précédents, lus dans l'ordre normal puis retournés
     // (le tri « du plus récent au plus ancien » demandait un réglage Firebase) ; durée décidée par Sophie le 14/12/2026.
     const du=dateDe(ds); du.setMonth(du.getMonth()-2);
     const veille=dateDe(ds); veille.setDate(veille.getDate()-1);
-    HIST=(await JF.joursEntre(U,cleDate(du),cleDate(veille))).reverse();
+    HIST=(await JF.joursEntre(U,cleDate(du),cleDate(veille))).reverse().map(([k,d])=>[k,normaliser(d)]);
     etat('');
   }catch(e){console.error(e);etat('Lecture impossible : '+e.message,true);J=J||nouvelleJournee();}
   rendre();
@@ -240,25 +270,20 @@ function ongletJournal(){
   const cm=J.commun;
   let h=`<div class="card"><h3>Enfants du jour</h3><div class="chips">`+
     duJour().map(e=>{const p=present(e.id);return `<button class="chip ${p?'on':'abs'}" onclick="basculePresent('${e.id}')">${p?'✓ ':''}${esc(e.nom)}</button>`;}).join('')+`</div></div>`;
-  h+=blocMenus('repas','Repas')+blocMenus('gouter','Goûter');
-  h+=`<div class="card"><h3>Biberons</h3><div class="chips">`+
-    duJour().filter(e=>present(e.id)).map(e=>{const b=cm.biberons.includes(e.id);return `<button class="chip ${b?'on':''}" onclick="basculeBib('${e.id}')">${b?'✓ ':''}${esc(e.nom)}</button>`;}).join('')+`</div></div>`;
+  h+=blocMenus();
   h+=`<div class="card"><h3>Activités</h3><textarea placeholder="Ce que vous avez fait aujourd'hui…" oninput="J.commun.activites=this.value;modifie()">${esc(cm.activites)}</textarea></div>`;
   h+=blocListe('lecture','Titre du livre…')+blocListe('comptine','Titre de la comptine…')+blocListe('sortie','Lieu…');
   h+=`<div class="card"><h3>Contrats affichés dans le journal</h3><div class="chips">`+
     CONTRATS.filter(ct=>enCours(ct,jourCour)).map(e=>{const m=estMasque(e.id);return `<button class="chip ${m?'abs':'on'}" onclick="basculeMasque('${e.id}')">${m?'':'✓ '}${esc(e.nom)}</button>`;}).join('')+`</div></div>`;
   return h;
 }
-function blocMenus(type,titre){
+// Un seul menu par repas ; il n'apparaît que si un enfant présent a ce repas « Fourni par l'Ass'Mat » (14/12/2026).
+function blocMenus(){
   const pres=duJour().filter(e=>present(e.id));
-  let h=`<div class="card"><h3>${titre}</h3>`;
-  J.commun[type].forEach((m,i)=>{
-    h+=`<div class="menu-bloc"><textarea placeholder="${type==='repas'?'Menu':'Goûter'}${J.commun[type].length>1?' '+(i+1):''}…" oninput="J.commun.${type}[${i}].texte=this.value;modifie()">${esc(m.texte)}</textarea><div class="chips">`+
-      pres.map(e=>enf(e.id).fournis[type]==='parents'?`<span class="chip off">${esc(e.nom)} · parents</span>`
-        :`<button class="chip ${m.enfants.includes(e.id)?'on':''}" onclick="affecter('${type}',${i},'${e.id}')">${esc(e.nom)}</button>`).join('')+
-      (J.commun[type].length>1?`<button class="plus" onclick="retirerMenu('${type}',${i})">Retirer</button>`:'')+`</div></div>`;
-  });
-  return h+`<button class="plus" onclick="ajouterMenu('${type}')">+ Un autre ${type==='repas'?'menu':'goûter'}</button></div>`;
+  const utiles=REPAS.filter(([t])=>pres.some(e=>{const x=enf(e.id);return x.pris[t]&&x.am[t];}));
+  let h=`<div class="card"><h3>Menus</h3>`;
+  if(!utiles.length) return h+`<div class="petit">Un menu s'affiche ici dès qu'un enfant a un repas « Fourni par l'Ass'Mat » coché dans son onglet.</div></div>`;
+  return h+utiles.map(([t,lib])=>`<div class="menu-bloc"><div class="petit" style="font-weight:600;margin-bottom:4px">${lib}</div><textarea placeholder="Menu…" oninput="J.commun.menus.${t}=this.value;modifie()">${esc(J.commun.menus[t])}</textarea></div>`).join('')+`</div>`;
 }
 function blocListe(type,ph){
   const b=J.commun[type];
@@ -266,15 +291,17 @@ function blocListe(type,ph){
     <div class="ac"><input class="fi" placeholder="${ph} (facultatif)" oninput="filtrer(this,'${type}')" onkeydown="if(event.key==='Enter'){ajouterTitre('${type}',this.value);}"><div class="ac-liste" id="ac-${type}" style="display:none"></div></div>
     <div class="chips">${b.titres.map((t,i)=>`<span class="chip on">${esc(t)}<span class="x" onclick="retirerTitre('${type}',${i})">✕</span></span>`).join('')}</div></div>`;
 }
+// Une carte par repas : cochée = repas pris, et elle s'ouvre ; non cochée = rien chez les parents (14/12/2026).
+function enteteCochee(id,cle,titre){
+  const on=enf(id).pris[cle];
+  return `<div class="card${on?'':' ferme'}"><h3 style="justify-content:flex-start${on?'':';margin:0'}"><label class="case"><input type="checkbox" ${on?'checked':''} onchange="prendre('${id}','${cle}',this.checked)">${titre}</label></h3>`;
+}
 function blocQuantite(id,type,titre){
   const x=enf(id);
-  let h=`<div class="card"><h3>${titre}</h3><div class="seg" style="margin-bottom:8px">
-    <button class="${x.fournis[type]==='parents'?'on':''}" onclick="fournis('${id}','${type}','parents')">Fourni par les parents</button>
-    <button class="${x.fournis[type]==='assmat'?'on':''}" onclick="fournis('${id}','${type}','assmat')">Fourni par l'Ass'Mat</button></div>`;
-  if(x.fournis[type]==='assmat'){
-    const m=J.commun[type].find(mm=>mm.enfants.includes(id));
-    h+=m&&m.texte?`<div class="lu">${esc(m.texte)}</div>`:`<div class="petit" style="margin-bottom:6px">Pas encore de ${type==='repas'?'menu':'goûter'} choisi pour cet enfant dans l'onglet Journal.</div>`;
-  }
+  let h=enteteCochee(id,type,titre);
+  if(!x.pris[type]) return h+`</div>`;
+  h+=`<label class="case" style="margin-bottom:8px"><input type="checkbox" ${x.am[type]?'checked':''} onchange="fourniAM('${id}','${type}',this.checked)">Fourni par l'Ass'Mat</label>`;
+  if(x.am[type]) h+=J.commun.menus[type]?`<div class="lu">${esc(J.commun.menus[type])}</div>`:`<div class="petit" style="margin-bottom:6px">Menu pas encore écrit dans l'onglet Journal.</div>`;
   const niv=x.qte[type];
   return h+`<div class="assiettes">${assietteHTML(0)}<input class="qte" type="range" min="0" max="6" step="1" value="${niv===null?0:niv}" oninput="quantite('${id}','${type}',+this.value)">${assietteHTML(6)}</div>
     <div class="niveau" id="niv-${id}-${type}">${niv===null?'<span class="petit">Quantité</span>':NIVEAUX[niv]}</div>
@@ -284,13 +311,15 @@ function ongletEnfant(id){
   let h=`<div class="enf-tete"><b>${esc(nomDe(id))}</b><button class="disq" title="Imprimer ou enregistrer en PDF" onclick="choisirDates('${id}')">${DISQUETTE}</button></div>`;
   if(!present(id)) return h+`<div class="card petit">Pas accueilli ce jour-là.</div>`+historique(id);
   const x=enf(id), cm=J.commun;
-  if(cm.biberons.includes(id)){
-    h+=`<div class="card"><h3>Biberons</h3>`+x.bib.map((b,i)=>`<div class="ligne"><input class="fi" type="time" value="${esc(b.h)}" onchange="enf('${id}').bib[${i}].h=this.value;modifie()"><input class="fi" type="number" inputmode="numeric" min="0" step="10" placeholder="ml" value="${esc(b.ml)}" oninput="enf('${id}').bib[${i}].ml=this.value;totalBib('${id}');modifie()"><span class="petit">ml</span></div>`).join('')+
+  h+=REPAS.map(([t,lib])=>blocQuantite(id,t,lib)).join('');
+  h+=enteteCochee(id,'bib','Biberons');
+  if(!x.pris.bib) h+=`</div>`;
+  else{
+    h+=x.bib.map((b,i)=>`<div class="ligne"><input class="fi" type="time" value="${esc(b.h)}" onchange="enf('${id}').bib[${i}].h=this.value;modifie()"><input class="fi" type="number" inputmode="numeric" min="0" step="10" placeholder="ml" value="${esc(b.ml)}" oninput="enf('${id}').bib[${i}].ml=this.value;totalBib('${id}');modifie()"><span class="petit">ml</span></div>`).join('')+
       `<button class="plus" onclick="enf('${id}').bib.push({h:'',ml:''});modifie();rendre()">+ Un autre biberon</button>
        <div class="niveau" style="text-align:right;margin-top:6px" id="tot-${id}">${texteTotal(x.bib)}</div>
        <textarea style="margin-top:6px" placeholder="Commentaire…" oninput="enf('${id}').bibCom=this.value;modifie()">${esc(x.bibCom)}</textarea></div>`;
   }
-  h+=blocQuantite(id,'repas','Repas')+blocQuantite(id,'gouter','Goûter');
   h+=`<div class="card"><h3>Repos</h3>`+x.repos.map((r,i)=>`<div class="ligne"><input class="fi" type="time" value="${esc(r.d)}" onchange="enf('${id}').repos[${i}].d=this.value;modifie()"> à <input class="fi" type="time" value="${esc(r.f)}" onchange="enf('${id}').repos[${i}].f=this.value;modifie()"></div>`).join('')+
     `<button class="plus" onclick="enf('${id}').repos.push({d:'',f:''});modifie();rendre()">+ Un autre repos</button>
      <textarea style="margin-top:8px" placeholder="Commentaire…" oninput="enf('${id}').reposCom=this.value;modifie()">${esc(x.reposCom)}</textarea></div>`;
@@ -310,18 +339,18 @@ function resumeJour(d,id){
   const presentD=d.presents&&d.presents[id]!==undefined?d.presents[id]:null;
   const x=d.enf&&d.enf[id];
   if(presentD===false||!x) return null;
-  const cm=d.commun, r=[];
-  if((cm.biberons||[]).includes(id)){
+  const cm=d.commun, r=[], pris=x.pris||{};
+  // Seuls les repas et biberons cochés pour l'enfant apparaissent (demandé par Sophie le 14/12/2026).
+  REPAS.forEach(([t,lib])=>{
+    if(!pris[t]) return;
+    const quoi=x.am&&x.am[t]?(cm.menus&&cm.menus[t]||"fourni par l'Ass'Mat"):'fourni par vous';
+    const q=x.qte&&x.qte[t], qte=q!==null&&q!==undefined?fromage(q)+NIVEAUX[q]:'';
+    r.push([lib,[esc(quoi),qte&&('<i>'+qte+'</i>'),esc(x.com&&x.com[t])].filter(Boolean).join(' — ')||'oui']);
+  });
+  if(pris.bib){
     const bs=(x.bib||[]).filter(b=>b.h||b.ml);
     if(bs.length||x.bibCom) r.push(['Biberons',[bs.map(b=>esc((b.h||'?')+' – '+(b.ml||'?')+' ml')).join(', ')+(bs.length?' ('+texteTotal(x.bib).toLowerCase()+')':''),esc(x.bibCom)].filter(Boolean).join(' — ')]);
   }
-  ['repas','gouter'].forEach(t=>{
-    const m=(cm[t]||[]).find(mm=>mm.enfants.includes(id));
-    const quoi=x.fournis[t]==='parents'?'fourni par vous':(m&&m.texte?m.texte:'');
-    const qte=x.qte[t]!==null&&x.qte[t]!==undefined?fromage(x.qte[t])+NIVEAUX[x.qte[t]]:'';
-    if(quoi&&x.fournis[t]==='parents'&&!qte&&!x.com[t]) return; // rien d'autre à dire qu'« apporté par vous »
-    if(quoi||qte||x.com[t]) r.push([t==='repas'?'Repas':'Goûter',[esc(quoi),qte&&('<i>'+qte+'</i>'),esc(x.com[t])].filter(Boolean).join(' — ')]);
-  });
   const rp=(x.repos||[]).filter(p=>p.d||p.f).map(p=>`${p.d||'?'} – ${p.f||'?'}`).join(', ');
   if(rp||x.reposCom) r.push(['Repos',esc([rp,x.reposCom].filter(Boolean).join(' — '))]);
   if(x.selles||x.sante) r.push(['Santé / humeur',esc([x.selles?'selles':'',x.sante].filter(Boolean).join(' — '))]);
@@ -356,7 +385,7 @@ async function imprimer(id){
   try{liste=await JF.joursEntre(U,du,au);}catch(e){etat('Lecture impossible : '+e.message,true);return;}
   const fmtC=ds=>dateDe(ds).toLocaleDateString('fr-FR');
   let h=`<h2>Journal de ${esc(nomDe(id))} — du ${fmtC(du)} au ${fmtC(au)}</h2>`;
-  liste.forEach(([ds,d])=>{const r=resumeJour(d,id);if(r)h+=`<div class="pj"><div class="t">${fmtDate(ds)}</div>${r.map(([t,v])=>`<div><b>${t} :</b> ${v}</div>`).join('')}</div>`;});
+  liste.forEach(([ds,d])=>{const r=resumeJour(normaliser(d),id);if(r)h+=`<div class="pj"><div class="t">${fmtDate(ds)}</div>${r.map(([t,v])=>`<div><b>${t} :</b> ${v}</div>`).join('')}</div>`;});
   document.getElementById('zone-impression').innerHTML=h;
   document.getElementById('voile').remove();
   window.print();
@@ -368,23 +397,14 @@ function basculeMasque(id){const m=LISTES.masques=LISTES.masques||[];const i=m.i
 function decaler(n){const d=dateDe(jourCour);d.setDate(d.getDate()+n);ouvrirJour(cleDate(d));}
 function basculePresent(id){
   const p=!present(id); J.presents[id]=p;
-  if(!p) ['repas','gouter'].forEach(t=>J.commun[t].forEach(m=>m.enfants=m.enfants.filter(e=>e!==id)));
-  else enf(id);
+  if(p) enf(id);
   modifie();rendre();
 }
-function affecter(type,i,id){const deja=J.commun[type][i].enfants.includes(id);J.commun[type].forEach(m=>m.enfants=m.enfants.filter(e=>e!==id));if(!deja)J.commun[type][i].enfants.push(id);modifie();rendre();}
-function ajouterMenu(type){J.commun[type].push({texte:'',enfants:[]});modifie();rendre();}
-function retirerMenu(type,i){J.commun[type].splice(i,1);modifie();rendre();}
-function fournis(id,type,qui){
-  enf(id).fournis[type]=qui;
-  if(qui==='parents') J.commun[type].forEach(m=>m.enfants=m.enfants.filter(e=>e!==id));
-  LISTES.fournis=LISTES.fournis||{}; LISTES.fournis[id]={...(LISTES.fournis[id]||{}),[type]:qui}; enregistrerListes();
-  modifie();rendre();
-}
+function prendre(id,cle,on){enf(id).pris[cle]=on;modifie();rendre();}
+function fourniAM(id,t,on){enf(id).am[t]=on;modifie();rendre();}
 function quantite(id,type,v){enf(id).qte[type]=v;document.getElementById(`niv-${id}-${type}`).textContent=NIVEAUX[v];modifie();}
 function texteTotal(bib){const t=(bib||[]).reduce((a,b)=>a+(parseFloat(b.ml)||0),0);return 'Total : '+t+' ml';}
 function totalBib(id){document.getElementById('tot-'+id).textContent=texteTotal(enf(id).bib);}
-function basculeBib(id){const b=J.commun.biberons;const i=b.indexOf(id);if(i>=0)b.splice(i,1);else{b.push(id);enf(id);}LISTES.biberons=[...b];enregistrerListes();modifie();rendre();}
 function filtrer(inp,type){
   const v=inp.value.trim().toLowerCase(), box=document.getElementById('ac-'+type);
   if(!v){box.style.display='none';return;}
