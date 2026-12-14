@@ -11,7 +11,8 @@
 body{margin:0;font-family:Calibri,'Segoe UI',sans-serif;color:var(--tx);background:var(--mp)}
 .wrap{max-width:480px;margin:0 auto;padding:0 10px 40px}
 /* 14/12/2026 : bandeau du haut identique à celui de l'App (fond, titre en italique, logo au milieu), demandé par Sophie le 14/12/2026. */
-.hdr{background:rgba(210,185,168,.93);padding:11px 14px}
+/* Bandeau limité à la largeur de la page (demandé par Sophie le 14/12/2026). */
+.hdr{background:rgba(210,185,168,.93);padding:11px 14px;max-width:460px;margin:0 auto}
 .entete{position:relative;max-width:460px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
 .entete h1{font-size:17px;margin:0;font-weight:700;font-style:italic;color:var(--tx)}
 .entete img{height:40px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
@@ -25,7 +26,12 @@ body{margin:0;font-family:Calibri,'Segoe UI',sans-serif;color:var(--tx);backgrou
 .tab{padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;background:none;border:none;border-bottom:3px solid transparent;color:rgba(60,30,15,.6);font-family:inherit}
 .tab.on{color:var(--m);border-bottom-color:var(--m);background:rgba(255,255,255,.6)}
 .card{background:rgba(255,255,255,.94);border-radius:var(--r);padding:12px 13px;margin:10px 0;border:1px solid var(--mb)}
-.card.ferme{padding:9px 13px;margin:6px 0}
+.card.ferme{padding:4px 12px;margin:4px 0}
+.card.ferme .case{font-size:13.5px}
+.card.ferme .case input{width:16px;height:16px}
+.icones{display:flex;gap:10px}
+.icones .case{gap:2px;font-size:16px}
+.icones .case input{width:16px;height:16px}
 .card h3{margin:0 0 8px;font-size:14px;color:var(--m);display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fi,textarea{width:100%;padding:8px 10px;border:1px solid var(--mb);border-radius:var(--rs);font-size:14px;font-family:inherit;background:#fff;color:var(--tx)}
 textarea{min-height:54px;resize:vertical}
@@ -184,8 +190,17 @@ const duJour=()=>CONTRATS.filter(ct=>enCours(ct,jourCour)&&!estMasque(ct.id));
 const present=id=>J.presents&&J.presents[id]!==undefined?J.presents[id]:presenceAuto(CONTRATS.find(x=>x.id===id),jourCour);
 
 const quatre=v=>({pdej:v,repas:v,gouter:v,diner:v});
+// Repas cochés dans la carte Menus. Journée écrite avant ces cases : un repas avec un menu écrit ou
+// « Fourni par l'Ass'Mat » pour un enfant compte comme coché.
+function cochesDe(d){
+  if(!d||!d.commun) return quatre(false);
+  if(d.commun.coches) return {...d.commun.coches};
+  const r=quatre(false);
+  REPAS.forEach(([t])=>{r[t]=!!(d.commun.menus&&d.commun.menus[t])||Object.values(d.enf||{}).some(x=>x.pris&&x.pris[t]&&x.am&&x.am[t]);});
+  return r;
+}
 function nouvelleJournee(){
-  return {presents:{},commun:{menus:quatre(''),
+  return {presents:{},commun:{menus:quatre(''),coches:HIST.length?cochesDe(HIST[0][1]):quatre(false),
     lecture:{fait:false,titres:[]},comptine:{fait:false,titres:[]},sortie:{fait:false,titres:[]},activites:''},enf:{}};
 }
 // Journées écrites avec la première version (14/12/2026 : menus avec prénoms, « fourni par » à deux boutons,
@@ -228,14 +243,16 @@ async function ouvrirJour(ds){
   if(minuterie){clearTimeout(minuterie);minuterie=null;await enregistrer();}
   jourCour=ds; etat('Chargement…');
   try{
-    J=normaliser(await JF.lireJour(U,ds))||nouvelleJournee();
     // 14/12/2026 : historique = les 2 mois précédents, lus dans l'ordre normal puis retournés
     // (le tri « du plus récent au plus ancien » demandait un réglage Firebase) ; durée décidée par Sophie le 14/12/2026.
+    // Lu avant la journée : une nouvelle journée reprend les repas cochés de la dernière journée écrite.
     const du=dateDe(ds); du.setMonth(du.getMonth()-2);
     const veille=dateDe(ds); veille.setDate(veille.getDate()-1);
     HIST=(await JF.joursEntre(U,cleDate(du),cleDate(veille))).reverse().map(([k,d])=>[k,normaliser(d)]);
+    J=normaliser(await JF.lireJour(U,ds))||nouvelleJournee();
     etat('');
   }catch(e){console.error(e);etat('Lecture impossible : '+e.message,true);J=J||nouvelleJournee();}
+  if(!J.commun.coches) J.commun.coches=cochesDe(J);
   rendre();
 }
 
@@ -268,27 +285,28 @@ function rendre(){
 }
 function ongletJournal(){
   const cm=J.commun;
-  let h=`<div class="card"><h3>Enfants du jour</h3><div class="chips">`+
-    duJour().map(e=>{const p=present(e.id);return `<button class="chip ${p?'on':'abs'}" onclick="basculePresent('${e.id}')">${p?'✓ ':''}${esc(e.nom)}</button>`;}).join('')+`</div></div>`;
-  h+=blocMenus();
+  // 14/12/2026 : carte « Enfants du jour » retirée à la demande de Sophie (la présence vient de la feuille de présence).
+  let h=blocMenus();
   h+=`<div class="card"><h3>Activités</h3><textarea placeholder="Ce que vous avez fait aujourd'hui…" oninput="J.commun.activites=this.value;modifie()">${esc(cm.activites)}</textarea></div>`;
-  h+=blocListe('lecture','Titre du livre…')+blocListe('comptine','Titre de la comptine…')+blocListe('sortie','Lieu…');
+  h+=blocListe('lecture','Détail')+blocListe('comptine','Détail')+blocListe('sortie','Détail');
   h+=`<div class="card"><h3>Contrats affichés dans le journal</h3><div class="chips">`+
     CONTRATS.filter(ct=>enCours(ct,jourCour)).map(e=>{const m=estMasque(e.id);return `<button class="chip ${m?'abs':'on'}" onclick="basculeMasque('${e.id}')">${m?'':'✓ '}${esc(e.nom)}</button>`;}).join('')+`</div></div>`;
   return h;
 }
-// Un seul menu par repas ; il n'apparaît que si un enfant présent a ce repas « Fourni par l'Ass'Mat » (14/12/2026).
+// Un seul menu par repas ; cases à cocher avec les icônes de la feuille de présence, à droite du titre,
+// et une zone de menu par repas coché (demandé par Sophie le 14/12/2026).
+const ICONES={pdej:'🍼',repas:'🍲',gouter:'🍎',diner:'🌙'};
 function blocMenus(){
-  const pres=duJour().filter(e=>present(e.id));
-  const utiles=REPAS.filter(([t])=>pres.some(e=>{const x=enf(e.id);return x.pris[t]&&x.am[t];}));
-  let h=`<div class="card"><h3>Menus</h3>`;
-  if(!utiles.length) return h+`<div class="petit">Un menu s'affiche ici dès qu'un enfant a un repas « Fourni par l'Ass'Mat » coché dans son onglet.</div></div>`;
-  return h+utiles.map(([t,lib])=>`<div class="menu-bloc"><div class="petit" style="font-weight:600;margin-bottom:4px">${lib}</div><textarea placeholder="Menu…" oninput="J.commun.menus.${t}=this.value;modifie()">${esc(J.commun.menus[t])}</textarea></div>`).join('')+`</div>`;
+  const c=J.commun.coches;
+  let h=`<div class="card"><h3>Menus<span class="icones">`+REPAS.map(([t,lib])=>`<label class="case" title="${lib}"><input type="checkbox" ${c[t]?'checked':''} onchange="cocherMenu('${t}',this.checked)">${ICONES[t]}</label>`).join('')+`</span></h3>`;
+  const coches=REPAS.filter(([t])=>c[t]);
+  if(!coches.length) return h+`</div>`;
+  return h+coches.map(([t,lib])=>`<div class="menu-bloc"><div class="petit" style="font-weight:600;margin-bottom:4px">${ICONES[t]} ${lib}</div><textarea placeholder="Menu…" oninput="J.commun.menus.${t}=this.value;modifie()">${esc(J.commun.menus[t])}</textarea></div>`).join('')+`</div>`;
 }
 function blocListe(type,ph){
   const b=J.commun[type];
   return `<div class="card"><h3 style="justify-content:flex-start"><label class="case">${LIB_LISTE[type]} <input type="checkbox" ${b.fait?'checked':''} onchange="J.commun.${type}.fait=this.checked;modifie()"></label></h3>
-    <div class="ac"><input class="fi" placeholder="${ph} (facultatif)" oninput="filtrer(this,'${type}')" onkeydown="if(event.key==='Enter'){ajouterTitre('${type}',this.value);}"><div class="ac-liste" id="ac-${type}" style="display:none"></div></div>
+    <div class="ac"><input class="fi" placeholder="${ph}" oninput="filtrer(this,'${type}')" onkeydown="if(event.key==='Enter'){ajouterTitre('${type}',this.value);}"><div class="ac-liste" id="ac-${type}" style="display:none"></div></div>
     <div class="chips">${b.titres.map((t,i)=>`<span class="chip on">${esc(t)}<span class="x" onclick="retirerTitre('${type}',${i})">✕</span></span>`).join('')}</div></div>`;
 }
 // Une carte par repas : cochée = repas pris, et elle s'ouvre ; non cochée = rien chez les parents (14/12/2026).
@@ -301,7 +319,7 @@ function blocQuantite(id,type,titre){
   let h=enteteCochee(id,type,titre);
   if(!x.pris[type]) return h+`</div>`;
   h+=`<label class="case" style="margin-bottom:8px"><input type="checkbox" ${x.am[type]?'checked':''} onchange="fourniAM('${id}','${type}',this.checked)">Fourni par l'Ass'Mat</label>`;
-  if(x.am[type]) h+=J.commun.menus[type]?`<div class="lu">${esc(J.commun.menus[type])}</div>`:`<div class="petit" style="margin-bottom:6px">Menu pas encore écrit dans l'onglet Journal.</div>`;
+  if(x.am[type]) h+=J.commun.menus[type]?`<div class="lu">${esc(J.commun.menus[type])}</div>`:`<div class="petit" style="margin-bottom:6px">Menu à préciser dans l'onglet Journal.</div>`;
   const niv=x.qte[type];
   return h+`<div class="assiettes">${assietteHTML(0)}<input class="qte" type="range" min="0" max="6" step="1" value="${niv===null?0:niv}" oninput="quantite('${id}','${type}',+this.value)">${assietteHTML(6)}</div>
     <div class="niveau" id="niv-${id}-${type}">${niv===null?'<span class="petit">Quantité</span>':NIVEAUX[niv]}</div>
@@ -395,11 +413,7 @@ async function imprimer(id){
 function ouvrir(o){onglet=o;rendre();}
 function basculeMasque(id){const m=LISTES.masques=LISTES.masques||[];const i=m.indexOf(id);if(i>=0)m.splice(i,1);else m.push(id);enregistrerListes();rendre();}
 function decaler(n){const d=dateDe(jourCour);d.setDate(d.getDate()+n);ouvrirJour(cleDate(d));}
-function basculePresent(id){
-  const p=!present(id); J.presents[id]=p;
-  if(p) enf(id);
-  modifie();rendre();
-}
+function cocherMenu(t,on){J.commun.coches[t]=on;modifie();rendre();}
 function prendre(id,cle,on){enf(id).pris[cle]=on;modifie();rendre();}
 function fourniAM(id,t,on){enf(id).am[t]=on;modifie();rendre();}
 function quantite(id,type,v){enf(id).qte[type]=v;document.getElementById(`niv-${id}-${type}`).textContent=NIVEAUX[v];modifie();}
