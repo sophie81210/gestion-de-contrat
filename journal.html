@@ -26,9 +26,10 @@ body{margin:0;font-family:Calibri,'Segoe UI',sans-serif;color:var(--tx);backgrou
 .tab{padding:9px 10px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;background:none;border:none;border-bottom:3px solid transparent;color:rgba(60,30,15,.6);font-family:inherit}
 .tab.on{color:var(--m);border-bottom-color:var(--m)}
 .card{background:rgba(255,255,255,.94);border-radius:var(--r);padding:12px 13px;margin:10px 0;border:1px solid var(--mb)}
-.card.ferme{padding:4px 12px;margin:4px 0}
-.card.ferme .case{font-size:13.5px}
-.card.ferme .case input{width:16px;height:16px}
+.selrep{position:relative;margin-left:auto}
+.selbtn{padding:5px 12px;font-size:13px}
+.selliste{position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--mb);border-radius:10px;box-shadow:0 4px 14px rgba(58,34,24,.18);padding:6px 12px;z-index:6;min-width:180px}
+.selliste .case{display:flex;padding:6px 0;font-size:14px}
 .icones{display:flex;gap:10px}
 .icones .case{gap:2px;font-size:16px}
 .icones .case input{width:16px;height:16px}
@@ -137,7 +138,7 @@ const LIB_SEUL={lecture:'Lecture',comptine:'Comptine',sortie:'Sortie'};
 // 14/12/2026 : quatre repas, cochés enfant par enfant dans son onglet (avec les biberons), décidé par Sophie le 14/12/2026.
 const REPAS=[['pdej','Petit-déjeuner'],['repas','Repas de midi'],['gouter','Goûter'],['diner','Repas du soir']];
 let U=null, CONTRATS=[], LISTES={lecture:[],comptine:[],sortie:[],masques:[]};
-let jourCour=cleDate(new Date()), J=null, HIST=[], onglet='journal', minuterie=null;
+let jourCour=cleDate(new Date()), J=null, HIST=[], onglet='journal', minuterie=null, SEL_OUVERTE=false;
 
 function cleDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function dateDe(ds){const [y,m,j]=ds.split('-').map(Number);return new Date(y,m-1,j);}
@@ -312,14 +313,20 @@ function blocListe(type,ph){
 }
 // Une carte par repas : cochée = repas pris, et elle s'ouvre ; non cochée = rien chez les parents (14/12/2026).
 // 14/12/2026 : « Fourni par l'Ass'Mat » à droite du nom du repas, seulement une fois le repas coché (demandé par Sophie le 14/12/2026).
-function enteteCochee(id,cle,titre,droite){
-  const on=enf(id).pris[cle];
-  return `<div class="card${on?'':' ferme'}"><h3 style="justify-content:flex-start${on?'':';margin:0'}"><label class="case"><input type="checkbox" ${on?'checked':''} onchange="prendre('${id}','${cle}',this.checked)">${titre}</label>${on&&droite?droite:''}</h3>`;
+// 14/12/2026 : les repas et biberons se cochent dans la liste « Ajouter des repas » en haut de l'onglet ;
+// seules les cartes cochées s'affichent (demandé par Sophie le 14/12/2026).
+function enteteCochee(titre,droite){
+  return `<div class="card"><h3 style="justify-content:flex-start">${titre}${droite||''}</h3>`;
+}
+function listeRepas(id){
+  const x=enf(id);
+  return `<div class="selrep"><button class="btn2 selbtn" onclick="SEL_OUVERTE=!SEL_OUVERTE;rendre()">Ajouter des repas ▾</button>`+
+    (SEL_OUVERTE?`<div class="selliste">`+[...REPAS,['bib','Biberons']].map(([t,lib])=>`<label class="case"><input type="checkbox" ${x.pris[t]?'checked':''} onchange="prendre('${id}','${t}',this.checked)">${lib}</label>`).join('')+`</div>`:'')+`</div>`;
 }
 function blocQuantite(id,type,titre){
   const x=enf(id);
-  let h=enteteCochee(id,type,titre,`<label class="case" style="margin-left:auto;font-weight:400;font-size:13px;color:var(--tx)"><input type="checkbox" ${x.am[type]?'checked':''} onchange="fourniAM('${id}','${type}',this.checked)">Fourni par l'Ass'Mat</label>`);
-  if(!x.pris[type]) return h+`</div>`;
+  if(!x.pris[type]) return '';
+  let h=enteteCochee(titre,`<label class="case" style="margin-left:auto;font-weight:400;font-size:13px;color:var(--tx)"><input type="checkbox" ${x.am[type]?'checked':''} onchange="fourniAM('${id}','${type}',this.checked)">Fourni par l'Ass'Mat</label>`);
   if(x.am[type]) h+=J.commun.menus[type]?`<div class="lu">${esc(J.commun.menus[type])}</div>`:`<div class="petit" style="margin-bottom:6px">Menu à préciser dans l'onglet Journal.</div>`;
   const niv=x.qte[type];
   return h+`<div class="assiettes">${assietteHTML(0)}<input class="qte" type="range" min="0" max="6" step="1" value="${niv===null?0:niv}" oninput="quantite('${id}','${type}',+this.value)">${assietteHTML(6)}</div>
@@ -327,14 +334,13 @@ function blocQuantite(id,type,titre){
     <textarea style="margin-top:6px" placeholder="Commentaire…" oninput="enf('${id}').com.${type}=this.value;modifie()">${esc(x.com[type])}</textarea></div>`;
 }
 function ongletEnfant(id){
-  let h=`<div class="enf-tete"><b>${esc(nomDe(id))}</b><button class="disq" title="Imprimer ou enregistrer en PDF" onclick="choisirDates('${id}')">${DISQUETTE}</button></div>`;
-  if(!present(id)) return h+`<div class="card petit">Pas accueilli ce jour-là.</div>`+historique(id);
+  const pres=present(id);
+  let h=`<div class="enf-tete"><b>${esc(nomDe(id))}</b><button class="disq" title="Imprimer ou enregistrer en PDF" onclick="choisirDates('${id}')">${DISQUETTE}</button>${pres?listeRepas(id):''}</div>`;
+  if(!pres) return h+`<div class="card petit">Pas accueilli ce jour-là.</div>`+historique(id);
   const x=enf(id), cm=J.commun;
   h+=REPAS.map(([t,lib])=>blocQuantite(id,t,lib)).join('');
-  h+=enteteCochee(id,'bib','Biberons');
-  if(!x.pris.bib) h+=`</div>`;
-  else{
-    h+=x.bib.map((b,i)=>`<div class="ligne"><input class="fi" type="time" value="${esc(b.h)}" onchange="enf('${id}').bib[${i}].h=this.value;modifie()"><input class="fi" type="number" inputmode="numeric" min="0" step="10" placeholder="ml" value="${esc(b.ml)}" oninput="enf('${id}').bib[${i}].ml=this.value;totalBib('${id}');modifie()"><span class="petit">ml</span></div>`).join('')+
+  if(x.pris.bib){
+    h+=enteteCochee('Biberons')+x.bib.map((b,i)=>`<div class="ligne"><input class="fi" type="time" value="${esc(b.h)}" onchange="enf('${id}').bib[${i}].h=this.value;modifie()"><input class="fi" type="number" inputmode="numeric" min="0" step="10" placeholder="ml" value="${esc(b.ml)}" oninput="enf('${id}').bib[${i}].ml=this.value;totalBib('${id}');modifie()"><span class="petit">ml</span></div>`).join('')+
       `<button class="plus" onclick="enf('${id}').bib.push({h:'',ml:''});modifie();rendre()">+ Un autre biberon</button>
        <div class="niveau" style="text-align:right;margin-top:6px" id="tot-${id}">${texteTotal(x.bib)}</div>
        <textarea style="margin-top:6px" placeholder="Commentaire…" oninput="enf('${id}').bibCom=this.value;modifie()">${esc(x.bibCom)}</textarea></div>`;
@@ -413,9 +419,11 @@ async function imprimer(id){
 }
 
 // ── Actions ──────────────────────────────────────────────────────────
-function ouvrir(o){onglet=o;rendre();}
+function ouvrir(o){onglet=o;SEL_OUVERTE=false;rendre();}
+// La liste « Ajouter des repas » se referme en touchant ailleurs dans la page.
+document.addEventListener('click',e=>{if(SEL_OUVERTE&&!e.target.closest('.selrep')){SEL_OUVERTE=false;rendre();}});
 function basculeMasque(id){const m=LISTES.masques=LISTES.masques||[];const i=m.indexOf(id);if(i>=0)m.splice(i,1);else m.push(id);enregistrerListes();rendre();}
-function decaler(n){const d=dateDe(jourCour);d.setDate(d.getDate()+n);ouvrirJour(cleDate(d));}
+function decaler(n){SEL_OUVERTE=false;const d=dateDe(jourCour);d.setDate(d.getDate()+n);ouvrirJour(cleDate(d));}
 function cocherMenu(t,on){J.commun.coches[t]=on;modifie();rendre();}
 function prendre(id,cle,on){enf(id).pris[cle]=on;modifie();rendre();}
 function fourniAM(id,t,on){enf(id).am[t]=on;modifie();rendre();}
