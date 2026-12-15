@@ -116,7 +116,12 @@ window.JF={
   ecrireJour:(uid,ds,data)=>setDoc(doc(db,'users',uid,'app','journal','jours',ds),data),
   lireListes:async uid=>{const s=await getDoc(doc(db,'users',uid,'app','journalListes'));return s.exists()?s.data():null;},
   ecrireListes:(uid,data)=>setDoc(doc(db,'users',uid,'app','journalListes'),data),
-  joursEntre:async(uid,du,au)=>(await getDocs(query(colJours(uid),where(documentId(),'>=',du),where(documentId(),'<=',au),orderBy(documentId())))).docs.map(d=>[d.id,d.data()])
+  joursEntre:async(uid,du,au)=>(await getDocs(query(colJours(uid),where(documentId(),'>=',du),where(documentId(),'<=',au),orderBy(documentId())))).docs.map(d=>[d.id,d.data()]),
+  // 15/12/2026 : accès employeur (même vérification que l'App) et copie de la journée de chaque enfant, rangée sous
+  // son contrat : users/{uid}/contrats/{id}/journal/{date}, seule partie du journal que son employeur peut lire.
+  lireAcces:async email=>{const s=await getDoc(doc(db,'acces_employeurs',email));return s.exists()?s.data():null;},
+  ecrireCopie:(uid,cid,ds,data)=>setDoc(doc(db,'users',uid,'contrats',String(cid),'journal',ds),data),
+  copiesEntre:async(uid,cid,du,au)=>(await getDocs(query(collection(db,'users',uid,'contrats',String(cid),'journal'),where(documentId(),'>=',du),where(documentId(),'<=',au),orderBy(documentId())))).docs.map(d=>[d.id,d.data()])
 };
 onAuthStateChanged(auth,u=>window.demarrer(u));
 </script>
@@ -139,6 +144,9 @@ const LIB_SEUL={lecture:'Lecture',comptine:'Comptine',sortie:'Sortie'};
 const REPAS=[['pdej','Petit-déjeuner'],['repas','Repas de midi'],['gouter','Goûter'],['diner','Repas du soir']];
 let U=null, CONTRATS=[], LISTES={lecture:[],comptine:[],sortie:[],masques:[]};
 let jourCour=cleDate(new Date()), J=null, HIST=[], onglet='journal', minuterie=null, SEL_OUVERTE=false;
+// 15/12/2026 : PARENT = {uid, cid} quand c'est un employeur qui lit le journal de son enfant (lecture seule).
+let PARENT=null;
+const tu=(t,v)=>PARENT?v:t; // tutoiement pour Sophie, vouvoiement pour les parents
 
 function cleDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function dateDe(ds){const [y,m,j]=ds.split('-').map(Number);return new Date(y,m-1,j);}
@@ -152,6 +160,11 @@ async function demarrer(u){
   const c=document.getElementById('contenu');
   if(!u){c.innerHTML=`<div class="message">Connecte-toi d'abord dans l'App.<br><br><a class="btn" href="index.html">Ouvrir l'App</a></div>`;return;}
   U=u.uid;
+  // 15/12/2026 : employeur reconnu comme dans l'App (accès enregistré pour son adresse, appartenant à un autre compte).
+  const email=(u.email||'').trim().toLowerCase();
+  let acces=null;
+  if(email){ try{ acces=await JF.lireAcces(email); }catch(e){ console.warn('Accès employeur illisible',e); } }
+  if(acces&&acces.uid&&acces.uid!==u.uid){ await demarrerParent(u,acces); return; }
   try{
     // Contrats signés et non archivés ; ceux en cours le jour affiché sont retenus par enCours (demandé par Sophie le 14/12/2026).
     const liste=await JF.lireContrats(U);
@@ -163,6 +176,60 @@ async function demarrer(u){
   }catch(e){console.error(e);c.innerHTML=`<div class="message">Impossible de charger tes contrats.<br><small>${esc(e.message)}</small></div>`;return;}
   if(!CONTRATS.length){c.innerHTML=`<div class="message">Aucun contrat signé sur ce compte.<br><br><a class="btn" href="index.html">Retour à l'App</a></div>`;return;}
   await ouvrirJour(jourCour);
+  reprendreCopies();
+}
+
+// ── Lecture par l'employeur (15/12/2026) ─────────────────────────────
+async function demarrerParent(u,acces){
+  const c=document.getElementById('contenu');
+  const estGoogle=(u.providerData||[]).some(p=>p.providerId==='google.com');
+  if(!estGoogle&&!u.emailVerified){c.innerHTML=`<div class="message">Votre adresse email doit d'abord être vérifiée.<br><br><a class="btn" href="index.html">Ouvrir l'App</a></div>`;return;}
+  try{ sessionStorage.setItem('journalVu','1'); }catch(e){}
+  PARENT={uid:acces.uid,cid:String(acces.contratId)};
+  let nom='';
+  try{ const ct=await JF.lireContrat(PARENT.uid,PARENT.cid); nom=ct&&(ct.nom||ct.prenom)||''; }catch(e){ console.warn(e); }
+  CONTRATS=[{id:PARENT.cid,nom:nom||'votre enfant',fiches:{}}];
+  const au=cleDate(new Date()), du=dateDe(au); du.setMonth(du.getMonth()-2);
+  let liste=[];
+  try{ liste=(await JF.copiesEntre(PARENT.uid,PARENT.cid,cleDate(du),au)).reverse(); }
+  catch(e){console.error(e);c.innerHTML=`<div class="message">Le journal n'a pas pu être chargé.<br><small>${esc(e.message)}</small></div>`;return;}
+  HIST=liste;
+  const id=PARENT.cid, cartes=HIST.map(([ds,d])=>carteJour(ds,d,id)).filter(Boolean);
+  c.innerHTML=`<div class="enf-tete"><b>${esc(nomDe(id))}</b><button class="disq" title="Imprimer ou enregistrer en PDF" onclick="choisirDates('${id}')">${DISQUETTE}</button></div>`+
+    (cartes.length?cartes.join('')+messageDeuxMois():`<div class="card petit">Rien n'a encore été écrit dans le journal.</div>`);
+}
+function messageDeuxMois(){
+  return `<div class="petit" style="text-align:center;margin:14px 0">Seuls les deux derniers mois s'affichent ici. Pour remonter plus loin, ${tu('touche','touchez')} la disquette <span style="display:inline-block;vertical-align:middle">${DISQUETTE}</span> à côté du prénom et ${tu('choisis','choisissez')} les dates à enregistrer ou à imprimer.</div>`;
+}
+
+// ── Copie pour les parents (15/12/2026) ──────────────────────────────
+// Pour chaque enfant en cours ce jour-là (hors contrats masqués) : sa présence, ce qui vient de l'onglet Journal
+// (menus, activités, lectures…) et sa propre partie. Jamais les autres enfants. Réécrite seulement si elle a changé.
+const COPIES={};
+function presentLe(id,ds,d){
+  if(d.presents&&d.presents[id]!==undefined) return d.presents[id];
+  const ct=CONTRATS.find(x=>x.id===id); return ct?presenceAuto(ct,ds):false;
+}
+async function ecrireCopies(ds,d){
+  const cm=d.commun||{};
+  for(const ct of CONTRATS.filter(x=>enCours(x,ds)&&!estMasque(x.id))){
+    const id=ct.id;
+    const copie={presents:{[id]:presentLe(id,ds,d)},enf:d.enf&&d.enf[id]?{[id]:d.enf[id]}:{},
+      commun:{menus:cm.menus||{},activites:cm.activites||'',lecture:cm.lecture||{fait:false,titres:[]},comptine:cm.comptine||{fait:false,titres:[]},sortie:cm.sortie||{fait:false,titres:[]}}};
+    const t=JSON.stringify(copie), k=ds+'|'+id;
+    if(COPIES[k]===t) continue;
+    await JF.ecrireCopie(U,id,ds,JSON.parse(t));
+    COPIES[k]=t;
+  }
+}
+// Une seule fois : copie des journées écrites avant la mise en place de la lecture par les parents.
+async function reprendreCopies(){
+  if(LISTES.copiesFaites) return;
+  try{
+    const liste=await JF.joursEntre(U,'2026-12-01',cleDate(new Date()));
+    for(const [ds,d] of liste) await ecrireCopies(ds,normaliser(d));
+    LISTES.copiesFaites=true; await enregistrerListes();
+  }catch(e){console.error(e);etat('Copie pour les parents non faite : '+e.message,true);}
 }
 
 // ── Présence d'après la feuille de présence (jamais modifiée ici) ────
@@ -261,8 +328,10 @@ async function ouvrirJour(ds){
 // ── Enregistrement automatique (une seconde après la dernière frappe) ──
 function modifie(){etat('Modifications en cours…');if(minuterie)clearTimeout(minuterie);minuterie=setTimeout(()=>{minuterie=null;enregistrer();},1000);}
 async function enregistrer(){
-  try{etat('Enregistrement…');await JF.ecrireJour(U,jourCour,JSON.parse(JSON.stringify(J)));etat('Enregistré ✓');}
-  catch(e){console.error(e);etat('Non enregistré : '+e.message,true);}
+  try{etat('Enregistrement…');await JF.ecrireJour(U,jourCour,JSON.parse(JSON.stringify(J)));}
+  catch(e){console.error(e);etat('Non enregistré : '+e.message,true);return;}
+  try{await ecrireCopies(jourCour,J);etat('Enregistré ✓');}
+  catch(e){console.error(e);etat('Enregistré, mais pas encore visible des parents : '+e.message,true);}
 }
 async function enregistrerListes(){try{await JF.ecrireListes(U,JSON.parse(JSON.stringify(LISTES)));}catch(e){console.error(e);etat('Liste non enregistrée : '+e.message,true);}}
 window.addEventListener('beforeunload',e=>{if(minuterie){enregistrer();e.preventDefault();e.returnValue='';}});
@@ -364,8 +433,10 @@ function ongletEnfant(id){
 // ── Version en lecture (journées précédentes, impression, et plus tard les parents) ──
 function resumeJour(d,id){
   const presentD=d.presents&&d.presents[id]!==undefined?d.presents[id]:null;
-  const x=d.enf&&d.enf[id];
-  if(presentD===false||!x) return null;
+  let x=d.enf&&d.enf[id];
+  if(presentD===false) return null;
+  if(!x&&presentD!==true) return null; // 15/12/2026 : dans une copie pour les parents, présent sans partie à lui
+  x=x||{};
   const cm=d.commun, r=[], pris=x.pris||{};
   // Seuls les repas et biberons cochés pour l'enfant apparaissent (demandé par Sophie le 14/12/2026).
   REPAS.forEach(([t,lib])=>{
@@ -393,12 +464,12 @@ function carteJour(ds,d,id){
 function historique(id){
   const cartes=HIST.map(([ds,d])=>carteJour(ds,d,id)).filter(Boolean);
   return cartes.length?`<div class="titre-hist">Journées précédentes</div>`+cartes.join('')
-    +`<div class="petit" style="text-align:center;margin:14px 0">Seuls les deux derniers mois s'affichent ici. Pour remonter plus loin, touche la disquette <span style="display:inline-block;vertical-align:middle">${DISQUETTE}</span> à côté du prénom et choisis les dates à enregistrer ou à imprimer.</div>`:'';
+    +messageDeuxMois():'';
 }
 function choisirDates(id){
   const debut=new Date(dateDe(jourCour)); debut.setDate(debut.getDate()-30);
   const v=document.createElement('div'); v.className='voile'; v.id='voile';
-  v.innerHTML=`<div class="fenetre"><h3>Journal de ${esc(nomDe(id))}</h3><div class="petit" style="margin-bottom:10px">Choisis les dates à imprimer ou à enregistrer en PDF.</div>
+  v.innerHTML=`<div class="fenetre"><h3>Journal de ${esc(nomDe(id))}</h3><div class="petit" style="margin-bottom:10px">${tu('Choisis','Choisissez')} les dates à imprimer ou à enregistrer en PDF.</div>
     <div class="lg"><span>du</span><input class="fi" type="date" id="p-du" value="${cleDate(debut)}"></div>
     <div class="lg"><span>au</span><input class="fi" type="date" id="p-au" value="${jourCour}"></div>
     <div class="bt"><button class="btn2" onclick="document.getElementById('voile').remove()">Annuler</button><button class="btn" onclick="imprimer('${id}')">Imprimer / PDF</button></div></div>`;
@@ -409,7 +480,7 @@ async function imprimer(id){
   if(!du||!au||du>au) return;
   if(minuterie){clearTimeout(minuterie);minuterie=null;await enregistrer();}
   let liste;
-  try{liste=await JF.joursEntre(U,du,au);}catch(e){etat('Lecture impossible : '+e.message,true);return;}
+  try{liste=PARENT?await JF.copiesEntre(PARENT.uid,PARENT.cid,du,au):await JF.joursEntre(U,du,au);}catch(e){etat('Lecture impossible : '+e.message,true);return;}
   const fmtC=ds=>dateDe(ds).toLocaleDateString('fr-FR');
   let h=`<h2>Journal de ${esc(nomDe(id))} — du ${fmtC(du)} au ${fmtC(au)}</h2>`;
   liste.forEach(([ds,d])=>{const r=resumeJour(normaliser(d),id);if(r)h+=`<div class="pj"><div class="t">${fmtDate(ds)}</div>${r.map(([t,v])=>`<div><b>${t}${v?' :':''}</b> ${v}</div>`).join('')}</div>`;});
